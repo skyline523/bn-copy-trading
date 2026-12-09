@@ -1,0 +1,14 @@
+{
+  "traders": [
+    {
+      "portfolioId": "REPLACE_WITH_PUBLIC_PORTFOLIO_ID",
+      "nickname": "Trader A",
+      "enabled": true
+    },
+    {
+      "portfolioId": "REPLACE_WITH_PUBLIC_PORTFOLIO_ID",
+      "nickname": "Trader B",
+      "enabled": true
+    }
+  ]
+}

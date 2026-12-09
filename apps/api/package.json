@@ -1,0 +1,10 @@
+{
+  "name": "@copypulse/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phase 1 NestJS API and Socket.IO gateway. Not started.",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
