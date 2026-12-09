@@ -4,16 +4,18 @@ Binance Futures 公域带单监控。当前阶段是 Phase 0：先把公开订�
 
 产品需求在 [docs/PRD.md](docs/PRD.md)。可执行任务和验收清单在 [task.md](task.md)。
 
-## 云端操作台
+## 本地目录
 
-项目在这个仓库里运行。浏览器操作台可以查看阶段任务，并把要监控的公开交易员记在当前浏览器中。采集器还不会向 Binance 发请求。
+在 Windows 上把仓库放到：
 
-```bash
+```powershell
+git clone https://github.com/skyline523/bn-copy-trading.git D:\Project\bn-copy-trading
+cd D:\Project\bn-copy-trading
 pnpm install
-pnpm --filter @copypulse/web dev
+pnpm check
 ```
 
-开发服务器默认是 `http://127.0.0.1:5173`。
+这份代码写在 Git 仓库里。当前构建环境是 Linux，没有 `D:` 盘，所以没有直接写入你电脑上的 `D:\Project`。
 
 ## 环境
 
@@ -38,12 +40,20 @@ pnpm --filter @copypulse/collector dev -- --config ./traders.json
 
 `check` 只校验配置。`dev` 目前也只校验配置并退出：持续轮询是任务 P0-3，这一步还没有向 Binance 发请求。
 
+可选的本地操作台：
+
+```bash
+pnpm --filter @copypulse/web dev
+```
+
+开发服务器默认是 `http://127.0.0.1:5173`。它只浏览任务清单，并把公开 Portfolio ID 记在当前浏览器。它不读取 `traders.json`，也不向 Binance 发请求。Phase 1 的事件流、订单和采集健康页还没做。
+
 ## 目录
 
 ```text
-apps/collector     Phase 0 CLI
+apps/collector     Phase 0 CLI。check / dev / once 只校验配置
 apps/api           Phase 1 API，占位
-apps/web           云端操作台。Phase 1 实时监控页尚未开始
+apps/web           本地任务操作台。Phase 1 监控页尚未开始
 packages/contracts 订单、事件、交易员配置的 Zod 模型
 packages/config    环境变量
 packages/logger    Pino，日志里会抹掉密钥和 Cookie

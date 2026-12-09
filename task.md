@@ -1,72 +1,90 @@
-# CopyPulse 任务书
+# CopyPulse 执行任务书
 
-文档来源：`docs/PRD.md` 0.1.0（2026-12-09）  
-产品：CopyPulse，Binance Futures 公域带单监控  
-当前阶段：Phase 0 采集验证；云端操作台已可查看任务和维护交易员清单
+## 文档信息
 
-这份任务书把 PRD 拆成可以按顺序领取的工程任务。字段语义以真实接口响应为准，参考仓库里的字段描述只作为研究线索。
+| 项 | 内容 |
+| --- | --- |
+| 产品 | CopyPulse |
+| 来源 | `docs/PRD.md` 0.1.0 |
+| 日期 | 2026-12-09 |
+| 本文 | 按顺序领取的工程任务。不是 PRD 的拷贝 |
+| 字段规则 | 订单字段名、时间字段语义、分页顺序，全部以真实 `order-history` 响应为准。PRD 示例和参考仓库只是研究线索，不能写进映射代码 |
 
-## 1. 运行位置
+## 本地路径
 
-项目放在云端仓库里。浏览器打开 `apps/web` 即可查看任务、添加公开 Portfolio ID。交易员清单保存在当前浏览器，采集进程还不会读取它，也不会向 Binance 发请求。
+Windows 上的目标目录是 `D:\Project\bn-copy-trading`。代码在这个 Git 仓库里。当前构建环境是 Linux，没有 `D:` 盘，`/mnt` 也是空的，所以没有把文件写到那台 Windows 电脑的 `D:\Project`。
 
-```bash
+```powershell
+git clone https://github.com/skyline523/bn-copy-trading.git D:\Project\bn-copy-trading
+cd D:\Project\bn-copy-trading
 pnpm install
-pnpm --filter @copypulse/web dev
 pnpm check
 ```
 
-采集器校验命令：
+克隆之后，仓库根目录就是项目。`traders.json` 和 `.env` 被 git 忽略，只在本机保存。
 
-```bash
-cp traders.example.json traders.json
-pnpm --filter @copypulse/collector check -- --config ./traders.json
-```
+## 当前状态
 
-## 2. 执行门禁
+### 仓库里已经有的
 
-按下面的顺序做。上一阶段的验收没有通过，就不开始下一阶段。
+| 能力 | 状态 | 证据 |
+| --- | --- | --- |
+| pnpm workspace、Turborepo、TypeScript、ESLint、Prettier、Vitest | 已完成 | 根目录配置；`pnpm check` 已通过，见文末 |
+| `@types/node` | 已完成 | 根 `package.json` 的 devDependencies |
+| 标准订单、事件、交易员配置 | 已完成 | `packages/contracts`。价格和数量只接受十进制字符串 |
+| 环境变量 | 已完成 | `packages/config`。默认轮询间隔 1000ms，并发 1–10 |
+| 日志脱敏 | 已完成 | `packages/logger` 会抹掉密钥、Cookie、Authorization |
+| 公开 `order-history` 请求构造 | 部分完成 | `buildOrderHistoryRequest` 只生成 URL、方法和请求头，不发送 |
+| 订单键、版本摘要、事件去重键 | 部分完成 | `packages/domain` 的纯函数。采集循环没有调用它们 |
+| Drizzle 表结构 | 部分完成 | `packages/database/src/schema.ts` 有五张表。没有 SQLite 驱动、连接、迁移或写入 |
+| Collector `check` / `dev` / `once` | 部分完成 | 校验 `traders.json` 后退出。三个命令都不轮询，也不访问 Binance |
+| 本地任务操作台 | 已完成其自身范围 | `apps/web` 可浏览任务索引，并把公开 Portfolio ID 记在浏览器 `localStorage` |
 
-| 顺序 | 阶段 | 进入条件 | 完成时用户能看到 |
+### 明确还没做
+
+- Phase 0 轮询循环、有界并发、退避、优雅退出。
+- 任何发往 Binance 的 HTTP，包括一次真实 `order-history`。
+- 原始响应 Fixture，以及根据真实字段做的订单映射。
+- 429、5xx、非法 JSON、无效 Portfolio ID 的运行时处理。
+- SQLite 连接、事务、订单 upsert、事件写入。
+- 终端里的 `NEW_ORDER` / `ORDER_UPDATED` / `METRIC` 行，以及 P50 / P95 / P99。
+- 60 分钟实测报告。
+- Phase 1 监控台：事件流、订单页、采集健康、Socket.IO。`apps/api` 仍是占位。
+- 持仓重建和自动跟单。
+
+`apps/web` 现在的页面不是 Phase 1。它不读 `traders.json`，不连接数据库，不调用 API，不向 Binance 发请求。页面上的“启用”只改浏览器里的清单。Collector 的 `check` 和 `dev` 也不会进入轮询。
+
+操作台里的任务清单是索引。领取工作时以本文的依赖、步骤和验收为准。
+
+## 执行门禁
+
+1. Phase 0 按 P0-1 → P0-5 做运行链路。前一项验收没过，就不做下一项的调度、落库或报告。骨架里已经有的纯函数和表结构，不算把轮询或事务做完。
+2. P0-5 的 60 分钟实测报告通过之前，不实现 Phase 1 的 API 和监控页面。
+3. Phase 1 的事件和订单可以在页面上复查之前，不实现 Phase 2 持仓重建。
+4. Phase 3 跟单是独立的高风险阶段，不属于当前 MVP。必须先有 Testnet 或模拟模式、Risk Engine、Kill Switch，并且用户对单个交易员明确启用。默认禁止提现权限。
+5. 本轮只交付任务书和可检查的骨架。不实现 Binance HTTP 发送、调度器或 Phase 1 页面。
+
+## 里程碑
+
+| 里程碑 | 用户能看到什么 | 进入条件 | 状态 |
 | --- | --- | --- | --- |
-| 0 | 接口验证 / CLI | 现在 | 终端里出现多个交易员的订单变化、耗时和观测延迟 |
-| 1 | 可视化监控 | Phase 0 验收通过 | 页面上的交易员、事件流、订单和采集健康状态来自数据库 |
-| 2 | 持仓重建与复盘 | Phase 1 可用 | 开平仓是推算结果，并标出可信状态 |
-| 3 | 可选自动跟单 | Phase 0–2 稳定后单独立项 | 先 Testnet，风控和用户确认之后才考虑真实下单 |
+| M0 骨架 | `pnpm check` 通过，命令不发网络请求 | 无 | 已完成 |
+| M1 适配器 | 一份真实响应被保存，并映射成标准订单；坏响应有明确错误 | M0 | 未开始 |
+| M2 调度 | 多个交易员按预算轮询，单个失败不拖垮其他任务 | M1 能发请求 | 未开始 |
+| M3 变化检测 | 相同响应不重复打印；字段变化才出现更新事件，并且原始响应已落库 | M1 的映射和一次成功拉取 | 未开始 |
+| M4 报告 | 60 分钟记录把轮询间隔、请求耗时、检测耗时、observedLag 分开 | M2 与 M3 | 未开始 |
+| M5 监控台 | 页面上的交易员、事件、订单和健康状态来自 API / SQLite | M4 验收通过 | 阻塞 |
+| M6 持仓重建 | 开平仓标记为本地推算，并带可信状态 | M5 可用 | 阻塞 |
+| M7 跟单 | 先 Testnet，风控和用户确认之后才讨论真实下单 | M6 稳定，且单独立项 | 阻塞 |
 
-Phase 3 不在当前实现范围内。跟单必须单独开启，默认不保存交易权限密钥。
+## 状态词
 
-## 3. 当前实现
+- 已完成：仓库里的代码和测试已经做到验收描述的行为。
+- 部分完成：只做了其中一段，验收还没过。
+- 未开始：没有对应实现。
+- 阻塞：门禁没满足，不能开工。
 
-| 能力 | 状态 |
-| --- | --- |
-| pnpm workspace、Turborepo、TypeScript、ESLint、Prettier、Vitest | 已落地 |
-| 标准订单 / 事件 / 交易员配置模型 | 已落地，金额字段是字符串 |
-| 环境变量解析，默认轮询间隔 1000ms，并发上限 10 | 已落地 |
-| 日志脱敏（密钥、Cookie、Authorization） | 已落地 |
-| `order-history` 公开请求的 URL、方法和请求头构造 | 已落地，不发送请求 |
-| 订单键、版本摘要、事件去重键 | 纯函数已落地，未接入采集循环 |
-| Drizzle 表结构 | 草案已落地，未连接 SQLite，未做迁移 |
-| Collector `check` / `dev` / `once` | 只校验配置后退出 |
-| 云端操作台 | 可查看任务和维护浏览器内交易员清单 |
-| 真实接口采集、延迟报告、事件推送、持仓推算、跟单 | 未开始 |
-
-## 4. 下一步
-
-领取 **P0-2.2**，再做 **P0-2.3**。
-
-用一个公开 Portfolio ID 手动请求 `POST /lead-portfolio/order-history`，把原始响应存成 Fixture，再根据这份响应写字段映射。映射完成前，不把猜测的字段名写进业务判断。
-
-手动请求限制：
-
-- 只打公开接口，不带 Cookie、Token 或账号请求头。
-- 不绕过登录、验证码、访问控制或地域限制。
-- 不放进 CI。CI 使用 Mock 和 Fixture。
-- 保存响应体，不保存请求头里的任何身份信息。
-
-## 5. 任务索引
-
-状态：已完成、部分完成、未开始、阻塞。
+## 任务索引
 
 | 编号 | 状态 | 任务 |
 | --- | --- | --- |
@@ -99,255 +117,552 @@ Phase 3 不在当前实现范围内。跟单必须单独开启，默认不保存
 | P1-1 | 阻塞 | 交易员 API |
 | P1-2 | 阻塞 | 事件、订单、采集状态 API |
 | P1-3 | 阻塞 | Socket.IO 推送 |
-| P1-4 | 阻塞 | 监控页面接上真实数据 |
+| P1-4 | 阻塞 | 四个监控页面接上真实数据 |
 | P2-1 | 阻塞 | 持仓推算 |
-| P2-2 | 阻塞 | 复盘、筛选、CSV |
-| P3-1 | 阻塞 | Testnet 跟单立项 |
-| P3-2 | 阻塞 | 风控、幂等和 Kill Switch |
+| P2-2 | 阻塞 | 复盘、筛选、CSV、历史补采 |
+| P3-1 | 阻塞 | 密钥、Testnet、显式启用 |
+| P3-2 | 阻塞 | 风控、幂等、Kill Switch、审计 |
 
-## 6. Phase 0
+## Phase 0
 
-### P0-1 项目骨架
+### P0-1.1 Monorepo 骨架
 
-验收：在仓库根目录执行 `pnpm install`、`pnpm lint`、`pnpm test`、`pnpm typecheck` 都成功。
+- 状态：已完成
+- 依赖：无
+- 文件：`package.json`、`pnpm-workspace.yaml`、`pnpm-lock.yaml`、`turbo.json`、`apps/collector`、`apps/api`、`apps/web`、`packages/contracts`、`packages/config`、`packages/logger`、`packages/domain`、`packages/binance-copy`、`packages/database`
+- 步骤：
+  1. 用 pnpm workspace 挂上 `apps/*` 和 `packages/*`。
+  2. 采集器、API、页面分成三个应用。API 与 Collector 不放进同一个进程。
+- 验收：`pnpm install` 能安装全部 workspace 包。
+- 不做：不引入 Redis、Kafka、Kubernetes。不把 NestJS 服务器和采集循环写进这一项。
 
-已完成的范围：
+### P0-1.2 TypeScript、ESLint、Prettier、Vitest
 
-- `apps/collector`、`apps/api`、`apps/web`
-- `packages/contracts`、`config`、`logger`、`domain`、`binance-copy`、`database`
-- 根脚本 `pnpm check`
+- 状态：已完成
+- 依赖：P0-1.1
+- 文件：`tsconfig.base.json`、`tsconfig.json`、`eslint.config.js`、`.prettierrc.json`、`.prettierignore`、`vitest.config.ts`
+- 步骤：
+  1. 根脚本提供 `pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm check`。
+  2. `apps/web` 另有自己的 `tsconfig.json`，因为页面需要 DOM 类型。
+- 验收：2026-12-09 在仓库根目录执行 `pnpm check` 成功。lint、根类型检查、web 类型检查和 31 个测试都通过。
+- 不做：不把 Prettier 失败当成采集功能完成。`pnpm check` 不含格式化全库。
 
-P0-1.7 还剩：连接 SQLite、生成迁移、规定原始响应保留期限。放到 P0-4.3，不单独阻塞 P0-2。
+### P0-1.3 环境样例和运行说明
 
-### P0-2 Binance Copy Trading Adapter
+- 状态：已完成
+- 依赖：P0-1.1
+- 文件：`.env.example`、`.gitignore`、`traders.example.json`、`README.md`
+- 步骤：
+  1. 环境样例包含 `DATABASE_URL`、`BINANCE_BASE_URL`、轮询间隔、并发、超时、重试。
+  2. 忽略 `.env`、`traders.json`、`data/`、`*.db`。
+  3. README 写明 Windows 克隆到 `D:\Project\bn-copy-trading`，并说明构建机器没有写入该盘。
+- 验收：复制样例后，占位 Portfolio ID 会被 Collector 拒绝。
+- 不做：不提交真实 Portfolio ID、Cookie 或 API Key。
 
-依赖：P0-1。  
-范围：`packages/binance-copy`。Adapter 只做 HTTP、解析和字段映射，不写数据库，不决定业务事件。
+### P0-1.4 标准模型
 
-P0-2.1 已完成的部分：
+- 状态：已完成
+- 依赖：P0-1.2
+- 文件：`packages/contracts/src/index.ts`、`packages/contracts/src/index.test.ts`
+- 步骤：
+  1. 用 Zod 描述 `PublicTraderOrder`、监控事件类型、`traders.json`。
+  2. 价格、数量、盈亏使用十进制字符串。JavaScript number 直接拒绝。
+  3. 方向只接受 `BUY` / `SELL`，持仓方向只接受 `BOTH` / `LONG` / `SHORT`。可选字段允许 `null`。
+- 验收：缺价格的订单可以解析；数字价格、未知持仓方向、空交易员列表被拒绝。
+- 不做：这里不读取 Binance 响应，也不把某个上游字段名绑定到 `updatedAt`。
 
-- 路径：`/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/order-history`
-- 请求体：`portfolioId`、`pageNumber`、`pageSize`（1–50）
-- 请求头只包含 `accept`、`content-type`、`clienttype`、`origin`、`referer`、`user-agent`
-- 测试确认没有 Cookie、Authorization、CSRF
+### P0-1.5 环境变量
 
-P0-2.2 发送与错误分类：
+- 状态：已完成
+- 依赖：P0-1.4
+- 文件：`packages/config/src/index.ts`、`packages/config/src/index.test.ts`
+- 步骤：
+  1. 解析 `.env` 文本和进程环境。缺省值与 PRD 第 15 节一致：间隔 1000ms，并发 3，超时 5000ms，重试 3。
+  2. 并发上限是 10。间隔必须是正整数。
+- 验收：空环境得到上述默认值。间隔 `0`、并发 `11`、非法 URL 被拒绝。
+- 不做：解析成功不代表调度器会使用这些值。单交易员 `pollIntervalMs` 还没进入循环。
 
-1. 用 undici 或 `fetch` 发送 P0-2.1 的请求，超时使用 `COLLECTOR_REQUEST_TIMEOUT_MS`。
-2. 记录 `requestStartedAt`、`responseReceivedAt`、HTTP 状态、耗时。
-3. 把超时、429、5xx、网络失败、非法 JSON、空响应分成明确错误码。
-4. 429 读取 `Retry-After`。没有这个头时交给调度器做指数退避。
-5. 日志不打印请求头和响应里的身份字段。
+### P0-1.6 日志脱敏
 
-验收：Mock 覆盖超时、429、500、非法 JSON。无效 Portfolio ID 的真实响应也被记录成 Fixture，并有明确错误，不抛未处理异常。
+- 状态：已完成
+- 依赖：P0-1.2
+- 文件：`packages/logger/src/index.ts`、`packages/logger/src/index.test.ts`
+- 步骤：
+  1. 用 Pino 输出结构化日志。
+  2. 抹掉 `apiKey`、`apiSecret`、`secret`、`token`、`cookie`、`authorization`，以及 `headers.cookie`、`headers.authorization`、`headers.x-csrf-token`。
+- 验收：测试日志里看不到密钥、Cookie 和 Bearer token。
+- 不做：不在这一项打印订单事件。Phase 0 还没有事件可打。
 
-P0-2.3 字段映射：
+### P0-1.7 表结构草案
 
-1. 手动对至少一个有效公开 Portfolio ID 抓一份原始响应，存入 `packages/binance-copy/fixtures/`。
-2. 用这份 Fixture 确定记录列表的位置，以及订单 ID、交易对、方向、状态、数量、价格、更新时间的真实字段名。
-3. 映射成 `PublicTraderOrder`。缺失字段保持 `null`。
-4. 数量、价格、盈亏保持字符串。
-5. 找不到稳定 `orderId` 时走 fallback，并标记低可信度。
+- 状态：部分完成
+- 依赖：P0-1.4
+- 文件：`packages/database/src/schema.ts`、`packages/database/src/schema.test.ts`、`packages/database/package.json`
+- 步骤：
+  1. 已声明 `traders`、`raw_snapshots`、`orders`、`monitor_events`、`collector_metrics`。
+  2. 订单唯一索引是 `trader_id + source_order_id`。事件 `dedupe_key` 唯一。
+  3. 数量、价格、均价、已实现盈亏使用 TEXT。
+- 验收：表名、唯一索引和金额列类型有测试。连接和迁移还没有，所以这项保持部分完成。
+- 不做：不安装 `better-sqlite3` 来假装已经能写入。不在没有响应样本时发明原始 JSON 的保留清理任务之外的字段。保留期限放到 P0-4.3。
 
-验收：Fixture 测试能映射出标准订单。换一个字段名时解析失败并保留原始 JSON。
+### P0-1.8 Collector 配置校验
 
-P0-2.4 Schema 告警：
+- 状态：已完成
+- 依赖：P0-1.3、P0-1.5
+- 文件：`apps/collector/src/cli.ts`、`apps/collector/src/run-cli.ts`、`apps/collector/src/run-cli.test.ts`
+- 步骤：
+  1. 命令是 `check`、`dev`、`once`。
+  2. 支持 `--config`、`--log-level`、`--poll-interval`、`--max-concurrency`、`--once`、`--json`、`--help`。
+  3. 缺少文件、非法 JSON、Zod 失败、占位 Portfolio ID 都返回退出码 1。
+  4. 期望间隔低于 1000ms 时打印警告，提醒先确认公开接口限额。
+- 验收：测试确认 `network=not-called`。`dev` 的 JSON 摘要里 `polling` 是 `not-implemented`。`check` 不打印“轮询未实现”之外的采集结果，因为它根本不采集。
+- 不做：这三个命令都不轮询，都不请求 Binance，都不写数据库。不要把退出码 0 理解成接口已经打通。
 
-- 解析失败发出 `PARSER_SCHEMA_CHANGED`。
-- 原始响应仍然保存。
-- 不允许静默丢弃。
+### P0-2.1 构造公开 order-history 请求
 
-### P0-3 多交易员调度
+- 状态：部分完成
+- 依赖：P0-1.4
+- 文件：`packages/binance-copy/src/index.ts`、`packages/binance-copy/src/index.test.ts`
+- 步骤：
+  1. 已生成 `POST https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/order-history`。
+  2. 请求体只有 `portfolioId`、`pageNumber`、`pageSize`。`pageSize` 限制在 1–50。
+  3. 请求头只有 `accept`、`content-type`、`clienttype: web`、`origin`、`referer`、`user-agent`。
+- 验收：测试确认没有 Cookie、Authorization、CSRF 头。`ADAPTER_PHASE` 仍是 `request-builder`。
+- 不做：不调用 `fetch` 或 undici。不附带登录态。不把这份请求当成已经验证过的官方契约。
 
-依赖：P0-2.2。  
-范围：`apps/collector`。
+### P0-2.2 发送请求并分类错误
 
-每个交易员独立维护 `nextPollAt`、`lastSuccessAt`、`lastSeenOrderTime`。
+- 状态：未开始
+- 依赖：P0-2.1、P0-1.5
+- 文件：待建 `packages/binance-copy/src/client.ts`、`packages/binance-copy/src/client.test.ts`
+- 步骤：
+  1. 用 undici 或 `fetch` 发送 P0-2.1 的请求。超时用 `COLLECTOR_REQUEST_TIMEOUT_MS`。
+  2. 记录 `requestStartedAt`、`responseReceivedAt`、HTTP 状态和耗时。
+  3. 把超时、429、5xx、网络失败、非法 JSON、空响应分成明确错误码，抛出可处理的结果，而不是未捕获异常。
+  4. 若响应带 `Retry-After`，把秒数或 HTTP 日期交给调用方。没有这个头时，不在适配器里发明等待时间，交给 P0-3.4。
+  5. 日志不打印请求头，也不打印响应里的身份字段。
+- 验收：Mock server 覆盖超时、429、500 和非法 JSON。无效 Portfolio ID 的处理见 P0-2.3 的手动样本，不在 CI 里打生产接口。
+- 不做：不绕过验证码、登录或地域限制。不在 CI 请求 `www.binance.com`。不写调度循环。不解析订单字段。
 
-1. P0-3.1：继续使用 `traders.json`。单交易员的 `pollIntervalMs` 在调度器里生效。CLI 里该项目前只被接受，尚未生效。
-2. P0-3.2：有界并发，默认 `COLLECTOR_MAX_CONCURRENCY=3`，不超过 10，直到限额实测允许提高。
-3. P0-3.3：一个交易员失败、超时或 429 时，其他交易员继续。
-4. P0-3.4：失败使用指数退避加随机抖动。429 遵守 `Retry-After`。成功但无变化时可以逐步放宽间隔。出现新记录时可以提高该交易员优先级，同时遵守总请求预算。
-5. P0-3.5：重复拉取最新分页或使用重叠时间窗口。`pageNumber=1` 不是完整历史。历史补采另走低频任务。
-6. P0-3.6：SIGINT / SIGTERM 时停止领取新请求，等待在途请求，然后退出。
-7. P0-3.7：至少 3 个不同公开交易员连续运行 60 分钟。进程不因未处理异常退出。
+### P0-2.3 真实 Fixture 与字段映射
 
-默认间隔 1000ms。这是期望调度间隔，不代表 Binance 每秒都有新数据。限额确认前，不把默认值改得更短。
+- 状态：未开始
+- 依赖：P0-2.2 的客户端可以发一次手动请求
+- 文件：待建 `packages/binance-copy/fixtures/order-history/`、`packages/binance-copy/src/map-order.ts`、`docs/DATA-SOURCE.md`
+- 步骤：
+  1. 在本机用一个公开 Portfolio ID 手动发一次 `POST /lead-portfolio/order-history`。请求不带 Cookie、Token、账号头。
+  2. 把响应原文存成 Fixture。记录采集时间、HTTP 状态和顶层键名。只记录响应里实际出现的键。
+  3. 用这份 Fixture 确定记录数组在响应中的位置。
+  4. 只把 Fixture 里出现过的键映射到 `PublicTraderOrder`。没有出现的价格、数量、状态、时间保持 `null`。
+  5. 金额继续用字符串，不用 `parseFloat`。
+  6. 找不到稳定订单 ID 时走 fallback，并在结果里标记低可信度。
+- 验收：单元测试只喂 Fixture。改掉 Fixture 里的一个关键字段名时，映射失败并保留原始 JSON。映射代码里没有写死“猜测应该有 `orderUpdateTime`”。
+- 不做：不根据 PRD 示例、Alorse 或其他参考仓库补字段。不把这一次手动请求放进 CI。不在映射完成前实现持仓判断。
 
-### P0-4 订单变化检测
+### P0-2.4 Schema 告警
 
-依赖：P0-2.3 和 P0-3 的单次拉取。  
-范围：`packages/domain`、`packages/database`、`apps/collector`。
+- 状态：未开始
+- 依赖：P0-2.3
+- 文件：`packages/binance-copy` 的映射结果、后续由 Collector 写成 `PARSER_SCHEMA_CHANGED`
+- 步骤：
+  1. 记录列表缺失、关键字段类型变了、JSON 无法按当前 Fixture 理解时，返回解析失败。
+  2. 失败结果仍带原始响应文本。
+  3. Collector 把它写成 `PARSER_SCHEMA_CHANGED`，不能吞掉。
+- 验收：用一份改过字段名的 Fixture，断言告警类型存在，且原始文本还在。
+- 不做：不静默跳过坏记录。不因为一条记录坏掉就丢弃整次响应。
 
-已有纯函数：
+### P0-3.1 读取多个交易员
 
-- 订单键：`source + traderId + orderId`
-- 版本摘要：状态、价格、委托数量、已成交数量、均价、已实现盈亏、更新时间
-- 事件去重键：`traderId + orderId + updatedAt + eventType`
-- 没有稳定 `orderId` 时，去重键标记为 `fallback`
+- 状态：部分完成
+- 依赖：P0-1.8
+- 文件：`apps/collector/src/run-cli.ts`、`traders.example.json`。调度状态文件待建
+- 步骤：
+  1. 已能读取并校验 `traders.json` 里的多个交易员、昵称、启用状态和可选 `pollIntervalMs`。
+  2. 待做：调度器只跑 `enabled` 的交易员，并使用该交易员自己的间隔；缺省时用 `COLLECTOR_POLL_INTERVAL_MS`。
+- 验收：CLI 已拒绝占位 ID。调度器落地后，关闭的交易员零请求，打开的交易员按自己的间隔排队。
+- 不做：浏览器操作台里的 localStorage 清单不是 Collector 的配置源。不要在 P0-3 读浏览器存储。
 
-尚未完成：
+### P0-3.2 有界并发队列
 
-1. 同一响应重复处理不产生第二条事件。
-2. 同一订单的状态、成交数量或更新时间变化时输出 `ORDER_UPDATED`。新订单输出 `ORDER_DISCOVERED`。
-3. 能区分部分成交和完全成交时，再输出 `ORDER_PARTIALLY_FILLED` / `ORDER_FILLED`。字段不足以判断时保持未知，不猜测。
-4. 订单 upsert 和事件写入放在同一个 SQLite 事务里。唯一约束是 `trader_id + source_order_id` 和 `dedupe_key`。
-5. 用重叠分页 Fixture 证明边界上的更新不会被游标跳过。
-6. 原始响应按保留期限清理，避免数据库无限增长。
+- 状态：未开始
+- 依赖：P0-3.1、P0-2.2
+- 文件：待建 `apps/collector/src/scheduler.ts`
+- 步骤：
+  1. 同时在途的请求数不超过 `COLLECTOR_MAX_CONCURRENCY`，默认 3，硬上限 10。
+  2. 限额实测允许之前，不把默认并发或默认间隔改得更激进。
+- 验收：用假时钟和 Mock 适配器证明第 4 个交易员会等待空位。
+- 不做：不对所有交易员无上限 `Promise.all`。
 
-持仓类事件 `POSITION_*_INFERRED` 留到 Phase 2。Phase 0 不输出它们。
+### P0-3.3 独立轮询状态
 
-### P0-5 CLI 与性能报告
+- 状态：未开始
+- 依赖：P0-3.2
+- 文件：`apps/collector/src/scheduler.ts`
+- 步骤：
+  1. 每个交易员保存 `nextPollAt`、`lastSuccessAt`、`lastSeenOrderTime`。
+  2. 一个交易员超时、429 或解析失败时，只推迟该交易员。
+- 验收：三个 Mock 交易员里一个持续 500，另外两个仍按间隔成功。
+- 不做：不用一个全局熔断停掉全部公开采集，除非连续预算耗尽并且日志写明原因。
 
-依赖：P0-4。  
-范围：`apps/collector`、`docs/` 下的实测记录。
+### P0-3.4 间隔、退避、抖动、Retry-After
 
-终端使用单行文本，时间用 UTC。示例：
+- 状态：未开始
+- 依赖：P0-3.3、P0-2.2
+- 文件：`apps/collector/src/scheduler.ts`
+- 步骤：
+  1. 失败使用指数退避加随机抖动，次数不超过 `COLLECTOR_MAX_RETRY`。
+  2. 429 优先遵守 `Retry-After`。
+  3. 成功但没有新记录时，可以按策略保持或逐步放宽间隔。
+  4. 出现新记录时可以提高该交易员优先级，同时遵守总请求预算。
+- 验收：单测覆盖退避序列、抖动上界，以及带 `Retry-After` 的 429。
+- 不做：不在限额确认前把默认间隔改成低于 1000ms。1000ms 只是期望调度间隔，不表示 Binance 每秒有新数据。
 
-```text
-[13:10:01.125Z] [INFO] trader=Trader-A poll=success duration=183ms records=20
-[13:10:01.312Z] [NEW_ORDER] trader=Trader-A symbol=BTCUSDT side=BUY qty=0.015 price=96500 orderId=123
-[13:10:01.313Z] [METRIC] trader=Trader-A observedLag=742ms processing=2ms
-```
+### P0-3.5 重叠窗口
 
-字段必须来自实际响应。没有的字段不显示，不补假值。
+- 状态：未开始
+- 依赖：P0-2.3 已经知道分页和排序的真实行为
+- 文件：`apps/collector/src/scheduler.ts`、对应 Fixture
+- 步骤：
+  1. 重复拉取最新分页，或按真实时间字段做重叠窗口。
+  2. 不把 `pageNumber=1` 当成完整历史。历史补采是低频任务，不塞进 1 秒循环。
+- 验收：Fixture 里一条落在页边界的更新，下一轮仍能被看到。
+- 不做：在 P0-2.3 回答“最新记录是否总在第一页”之前，不写死页码方向。
 
-指标分开报告，不能合成一个“实时延迟”：
+### P0-3.6 优雅退出
 
-| 指标 | 定义 |
-| --- | --- |
-| `requestDurationMs` | 响应收完时间减请求开始时间 |
-| `detectProcessingMs` | 事件发布完成时间减响应收完时间 |
-| `observedLagMs` | 本地首次发现时间减上游订单时间 |
+- 状态：未开始
+- 依赖：P0-3.2
+- 文件：`apps/collector/src/cli.ts`、`apps/collector/src/scheduler.ts`
+- 步骤：
+  1. 收到 SIGINT 或 SIGTERM 后不再领取新请求。
+  2. 等待在途请求结束或超时，然后退出。
+- 验收：测试里中断后，没有新的 Mock 请求发出，进程退出码可区分。
+- 不做：不杀掉进程后留下半截事务。事务边界在 P0-4.3。
 
-`observedLagMs` 包含时钟偏差和上游更新延迟。启动时记录本机与可信时间源的偏差。内部时间全部使用 UTC。
+### P0-3.7 六十分钟运行
 
-本地性能目标：响应收到后 100ms 内完成标准化、去重和终端输出。这不是上游可见延迟的承诺。
+- 状态：未开始
+- 依赖：P0-3.4、P0-3.6、P0-5.1
+- 文件：待建 `docs/phase0-60min.md`。这是手动记录，不进 CI
+- 步骤：
+  1. 配置至少 3 个不同的公开交易员。
+  2. 连续运行 60 分钟。进程不能因为未处理异常退出。
+  3. 保存这段时间的日志和原始响应，供复查。
+- 验收：报告写明谁失败、谁被限流、进程是否还在。单个交易员异常没有停止另外两个。
+- 不做：不把这次长跑放进 CI。不承诺 1 秒内发现真实成交。
 
-验收命令：
+### P0-4.1 订单键、版本摘要、去重键
 
-```bash
-pnpm --filter @copypulse/collector check
-pnpm --filter @copypulse/collector dev -- --config ./traders.json
-pnpm --filter @copypulse/collector once -- --config ./traders.json
-```
+- 状态：部分完成
+- 依赖：P0-1.4
+- 文件：`packages/domain/src/index.ts`、`packages/domain/src/index.test.ts`
+- 步骤：
+  1. 已有订单键：`BINANCE_COPY_TRADING + traderId + orderId`。
+  2. 已有版本摘要：状态、价格、委托数量、已成交数量、均价、已实现盈亏、更新时间的 SHA-256。
+  3. 已有事件去重键：`traderId + orderId + updatedAt + eventType`。没有订单 ID 时键带 `fallback`，可信度为低。
+  4. 原始响应哈希按字节计算，不重新排序 JSON。
+- 验收：相同快照哈希相同；状态或成交数量变化后哈希不同。缺订单 ID 的键被标成 fallback。
+- 不做：这些函数没有被 Collector 调用，也没有和数据库唯一约束一起测过。不要标记成采集去重已完成。
 
-还要支持 `--log-level`、`--poll-interval`、`--max-concurrency`、`--json`。这些参数已经能解析；轮询行为仍未实现。
+### P0-4.2 识别新订单和订单更新
 
-P0-5.3 交付一份 60 分钟记录，至少包含 3 个交易员，并保留 5 个和 10 个交易员的压测记录模板。报告写明：
+- 状态：未开始
+- 依赖：P0-2.3、P0-4.1
+- 文件：待建 `packages/domain/src/classify.ts`
+- 步骤：
+  1. 第一次见到订单键时给出 `ORDER_DISCOVERED`。
+  2. 同一订单的版本摘要变化时给出 `ORDER_UPDATED`。摘要没变则不产生事件。
+  3. 只有 Fixture 能证明部分成交和完全成交的状态值时，才额外给出 `ORDER_PARTIALLY_FILLED` 或 `ORDER_FILLED`。证据不足就保持未知。
+- 验收：同一份响应跑两次只有零条新事件。改成交数量后有一条更新事件。
+- 不做：不输出 `POSITION_*_INFERRED`。持仓事件留到 Phase 2。不猜测状态字符串。
 
-- 本地轮询间隔
-- 请求耗时 P50 / P95 / P99
-- 首次可见后的检测耗时
-- observedLag 的分位数
-- 重复事件、可疑漏单、429 和进程异常
-- 上游可见延迟测不到的部分
+### P0-4.3 事务写入
 
-Phase 0 完成标准：一条命令持续监控多个 Portfolio ID，终端能看到订单变化、来源字段、耗时和观测延迟；重复数据不重复打印；失败、限流和字段变化都能看出来；结束后能用日志和原始响应复查。
+- 状态：未开始
+- 依赖：P0-1.7、P0-4.2
+- 文件：待建 `packages/database/src/client.ts`、`packages/database/src/repositories.ts`、迁移目录
+- 步骤：
+  1. 连接 `DATABASE_URL` 指向的 SQLite 文件。
+  2. 在一个事务里 upsert 订单并插入事件。
+  3. 同一事务写入 `raw_snapshots` 和 `collector_metrics` 的当次记录。
+  4. 冲突的 `dedupe_key` 或 `trader_id + source_order_id` 不能产生第二份事件。
+  5. 给原始响应定保留期限，避免数据库无限增长。
+- 验收：集成测试用内存或临时 SQLite 文件证明事务回滚时订单和事件都不残留，重复键不会插进第二行。
+- 不做：不在事务之外先打印事件再写库。不把推算持仓写进 `orders`。
 
-## 7. Phase 1
+### P0-4.4 分页边界测试
 
-阻塞条件：P0-5.3 的实测报告通过。
+- 状态：未开始
+- 依赖：P0-3.5、P0-4.2
+- 文件：`packages/binance-copy/fixtures/` 里的重叠分页样本、Collector 测试
+- 步骤：
+  1. 准备两页 Fixture，让一条更新同时出现在页边界。
+  2. 跑两轮检测。
+- 验收：边界更新只产生一次事件，且没有被游标跳过。
+- 不做：不用真实接口在测试里翻很多页。
 
-Web 只调用本项目 API 和 Socket.IO，不直接请求 Binance。当前操作台里的交易员清单是浏览器本地数据，Phase 1 要换成 API 和 SQLite，不能把两套数据假装成同一份。
+### P0-5.1 终端事件行
 
-| 编号 | 范围 | 验收 |
+- 状态：未开始
+- 依赖：P0-4.2
+- 文件：`apps/collector/src/run-cli.ts` 或待建 `apps/collector/src/format.ts`
+- 步骤：
+  1. 用 UTC 单行文本打印 `INFO`、`NEW_ORDER`、`ORDER_UPDATED`、`METRIC`、`WARN`。
+  2. 行内的交易对、方向、数量、价格、状态、订单 ID 只在来源实际提供时出现。
+  3. `--json` 继续输出机器可读摘要，不混进假字段。
+- 验收：Fixture 驱动的 `once` 能打出一条新订单和一条更新。缺价格时行内没有 `price=`。
+- 不做：不使用 PRD 示例里的 `183ms`、`96500` 当作默认值。当前 `check` / `dev` 的配置摘要不算事件行。
+
+### P0-5.2 分位数和 observedLag
+
+- 状态：未开始
+- 依赖：P0-2.2 的时间戳、P0-4.2 的 `detectedAt`、P0-2.3 确认时间字段存在
+- 文件：待建 `packages/domain/src/metrics.ts`、`collector_metrics` 的查询
+- 步骤：
+  1. 分开计算 `requestDurationMs`、`detectProcessingMs`、`observedLagMs`。
+  2. 报告 P50 / P95 / P99。不要合成一个“实时延迟”。
+  3. 启动时记录本机与可信时间源的偏差。内部时间用 UTC。
+  4. 上游时间字段缺失时，不计算 `observedLagMs`，并在报告里写明缺失。
+- 验收：固定样本的分位数可单测。响应收到后的本地标准化、去重和终端输出以 100ms 为本地性能目标，这不是上游可见延迟的承诺。
+- 不做：在真实响应证明字段含义之前，不把 `orderUpdateTime` 写成“最后成交时间”。
+
+### P0-5.3 六十分钟实测报告
+
+- 状态：未开始
+- 依赖：P0-3.7、P0-5.2
+- 文件：`docs/phase0-60min.md`，以及 3 / 5 / 10 个交易员的压测记录模板
+- 步骤：
+  1. 至少 3 个交易员跑满 60 分钟。
+  2. 报告本地轮询间隔、请求耗时分位数、首次可见后的检测耗时、observedLag 分位数。
+  3. 写明重复事件、可疑漏单、429、进程异常。
+  4. 写明哪些上游延迟本项目测不到。
+  5. 留下 5 个和 10 个交易员的记录模板。模板先不填假数据。
+- 验收：读报告的人能区分四类时间。没有未处理异常把进程打退出。
+- 不做：不把报告数字写成产品承诺。不在 CI 跑这 60 分钟。
+
+Phase 0 完成时，一条命令可以持续监控多个公开 Portfolio ID。终端能看到订单变化、来源里真实存在的字段、耗时和观测延迟。重复数据不重复打印。失败、限流和字段变化都能看出来。结束后能用日志和原始响应复查。
+
+## Phase 1
+
+阻塞条件：P0-5.3 的实测报告通过。当前 `apps/api` 只有一句“Phase 1 才开始”的占位。`apps/web` 的操作台不能算这项完成。
+
+Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。操作台 localStorage 里的交易员要迁移到 API 和 SQLite，不能把两套数据说成同一份。
+
+本地开发用一个脚本同时启动 API、Collector 和 Web。MVP 用单实例锁，避免两个 Collector 监控同一个交易员。
+
+### P1-1 交易员 API
+
+- 状态：阻塞
+- 依赖：P0-5.3、P0-4.3
+- 文件：待建 `apps/api` 的 NestJS + Fastify 模块。技术栈按 PRD：NestJS、Fastify adapter
+- 步骤：
+  1. `GET /api/traders` 列表。
+  2. `POST /api/traders` 新增 Portfolio ID 或币安主页 URL、昵称、启用状态、期望间隔。
+  3. `PATCH /api/traders/:id` 修改名称、启停、采集间隔。
+  4. `DELETE /api/traders/:id`。
+  5. `POST /api/traders/:id/test` 只发一次公开请求，走 P0-2 适配器。
+- 验收：可以增改启停和删除。测试接口有超时和错误码，不启动持续轮询。
+- 不做：不在 Phase 0 报告通过前开工。不接收交易 API Key。
+
+### P1-2 事件、订单和采集状态 API
+
+- 状态：阻塞
+- 依赖：P1-1、P0-4.3、P0-5.2
+- 文件：`apps/api` 查询模块
+- 步骤：
+  1. `GET /api/events` 分页，可按交易员、交易对、事件类型、时间筛选。
+  2. `GET /api/orders` 分页，可按时间筛选。返回委托数量和已成交数量两个字段。
+  3. `GET /api/collector/status` 返回运行状态、最近成功时间、最近错误。
+  4. `GET /api/collector/metrics` 返回成功率、P50 / P95、错误率。
+- 验收：空库返回空列表而不是假事件。筛选条件和数据库里的行一致。
+- 不做：不在 API 进程里直接刮 Binance 页面。
+
+### P1-3 推送和采集控制
+
+- 状态：阻塞
+- 依赖：P1-2、P0-3
+- 文件：`apps/api` 的 Socket.IO gateway、Collector 单实例锁
+- 步骤：
+  1. Collector 写数据库。API 订阅内部事件或读取 Outbox，再用 Socket.IO 推送。
+  2. `POST /api/collector/start` 与 `POST /api/collector/stop` 只在本地单机模式控制那个采集进程。
+  3. 单实例锁保证同一个交易员不会被两个 Collector 同时监控。
+- 验收：集成测试能收到一条推送。第二个 Collector 启动时被锁拒绝。
+- 不做：不让多个采集器抢同一个 Portfolio。不把行情 WebSocket 当成交易员成交来源。
+
+### P1-4 四个监控页面
+
+- 状态：阻塞
+- 依赖：P1-2、P1-3
+- 文件：`apps/web` 的 Phase 1 路由。现有操作台可以留下当任务板，但数据源要换成 API
+- 步骤：
+  1. 总览：启用交易员数、Collector 运行状态、最近成功时间、最近 1 分钟成功率、请求耗时 P50 / P95、最近发现事件数。
+  2. 交易员管理：新增 Portfolio ID 或主页 URL、昵称、启用 / 暂停、期望间隔、最近成功时间、最近错误、最近事件时间。删除前确认。
+  3. 实时事件：时间倒序。按交易员、交易对、事件类型筛选。显示上游更新时间、本地发现时间、观测延迟。新事件可以高亮，同时用文字标出事件类型。点击能看原始 JSON 和标准字段。
+  4. 订单：订单 ID、交易员、交易对、方向、持仓方向、委托数量、成交数量、价格、状态、上游更新时间。支持分页和时间筛选。委托数量和已成交数量分开显示。
+- 验收：断网只影响 Binance 采集，页面仍能读本地 API。事件类型不单靠颜色区分。
+- 不做：浏览器不调用 `bapi`。不把操作台 localStorage 里的数量说成采集结果。不展示伪装成官方实时持仓的数字。
+
+## Phase 2
+
+阻塞条件：Phase 1 的事件和订单可以复查。V1 不要求在 Phase 0 重建全部持仓。
+
+### P2-1 持仓推算
+
+- 状态：阻塞
+- 依赖：P1-4、P0-2.3 已经说清成交数量字段
+- 文件：待建 `packages/domain/src/position.ts`
+- 步骤：
+  1. 按 `traderId + symbol + positionSide` 分组。
+  2. 只把可确认的已成交数量计入仓位。部分成交不把委托数量算进去。
+  3. `BOTH` 与 `LONG` / `SHORT` 分开处理。订单方向和持仓方向不是同一个字段。
+  4. 识别开仓、加仓、减仓、平仓、反手。方向冲突、起点不完整或中间断层时结果是 `UNKNOWN`，仓位标记 `UNVERIFIED`。
+  5. 页面写明“本地推算”，并显示可信状态。
+- 验收：Fixture 能覆盖单向持仓和双向持仓的最少样本。无法确定的样本不会被强行分类。
+- 不做：不把推算结果写成 Binance 官方实时持仓。不在 Phase 0 终端输出这些事件。
+
+### P2-2 复盘和补采
+
+- 状态：阻塞
+- 依赖：P2-1
+- 文件：复盘查询、CSV 导出、低频补采任务
+- 步骤：
+  1. 同一交易轮次要能关联。
+  2. 按交易员、交易对、时间筛选。CSV 里的数量和价格仍是十进制字符串。
+  3. K 线复盘使用 ECharts，放在这一阶段，不提前进 Phase 0。
+  4. 历史补采、断线补偿和完整性检查走低频任务。
+  5. `POST /lead-portfolio/position-history` 只在可用时做校验，不作为实时持仓源。差异要可见。
+- 验收：导出文件能对上筛选结果。校验差异有记录。
+- 不做：不采集 `transfer-history`。不做 AI 策略、回测和收益预测。
+
+## Phase 3
+
+阻塞条件：Phase 0–2 稳定，并且单独确认要做跟单。下面只保留门禁，不实现下单、不保存交易密钥、不连接交易所交易接口。
+
+### P3-1 密钥、Testnet、显式启用
+
+- 状态：阻塞
+- 依赖：Phase 2 验收，加上一次明确的跟单立项
+- 文件：未创建。不要提前加交易 SDK
+- 步骤：
+  1. API Key 和 Secret 只放后端，用系统密钥或 KMS 加密。前端不能读取 Secret。
+  2. 默认禁止提现权限。建议配置 IP 白名单。
+  3. 交易权限默认关闭。开启前要有明确确认。
+  4. 先支持 Binance Futures Testnet 或模拟模式。
+  5. 用户按单个交易员显式启用跟单。未启用的交易员只监控。
+- 验收：测试能证明前端包里没有 Secret。未启用的交易员不会产生下单请求。真实账户开关在 Testnet 路径通过之前不存在。
+- 不做：不把监控用的公开请求和交易 API Key 混在一个客户端里。不在日志里打印密钥。
+
+### P3-2 风控、幂等、Kill Switch
+
+- 状态：阻塞
+- 依赖：P3-1
+- 文件：未创建
+- 步骤：
+  1. 下单前检查余额、精度、最小下单量、持仓模式。
+  2. 检查交易对白名单、最大仓位、最大杠杆、单笔风险、每日亏损上限、最大同时持仓数、单交易员仓位。
+  3. 提供全局 Kill Switch。触发后停止新下单。
+  4. 记录信号、风控决定、请求参数、交易所响应和最终订单状态。
+  5. 用幂等键加订单状态核对。重复到达的监控事件不能重复下单。
+- 验收：同一信号重放只对应一个交易所订单。Kill Switch 打开时风控直接拒绝。任一限制越界都不会发单。
+- 不做：不因监控事件重复而补单。不在风控未实现时打开真实交易。
+
+## 测试矩阵
+
+CI 只用 Mock 和 Fixture。真实公开接口只允许手动、限速的冒烟，不进常规 CI。
+
+| 层级 | 用例 | 对应任务 | 现状 |
+| --- | --- | --- | --- |
+| 单元 | 十进制字符串拒绝 JavaScript number，可选金额可为 null | P0-1.4 | 已有 |
+| 单元 | 交易员配置至少一条，Portfolio ID 会 trim | P0-1.4、P0-1.8 | 已有 |
+| 单元 | 环境默认值和非法间隔、并发 | P0-1.5 | 已有 |
+| 单元 | 日志不含密钥、Cookie、Authorization | P0-1.6 | 已有 |
+| 单元 | 请求构造不含身份头，pageSize 超限被拒绝 | P0-2.1 | 已有 |
+| 单元 | 订单键、版本摘要、原始字节哈希、去重键和 fallback | P0-4.1 | 已有 |
+| 单元 | 表名、订单唯一索引、金额列为 TEXT | P0-1.7 | 已有 |
+| 单元 | Collector 缺文件、占位 ID、过短间隔；`dev` 不轮询 | P0-1.8 | 已有 |
+| 单元 | 操作台拒绝占位 ID、重复 ID 和低于 1000ms 的间隔 | 本地操作台 | 已有。这不是采集测试 |
+| 单元 | 原始响应字段映射，缺字段保持 null | P0-2.3 | 未开始 |
+| 单元 | 重复响应去重、新订单、订单更新 | P0-4.2 | 未开始 |
+| 单元 | 订单状态转换；证据不足时不分类 | P0-4.2 | 未开始 |
+| 单元 | `BOTH` / `LONG` / `SHORT` 持仓处理 | P2-1 | 未开始，且阻塞 |
+| 集成 | 超时、429、5xx、非法 JSON | P0-2.2 | 未开始。用 Mock，不打生产 |
+| 集成 | 多交易员并发时单个失败互不影响 | P0-3.3 | 未开始 |
+| 集成 | SQLite 事务和唯一约束 | P0-4.3 | 未开始 |
+| 集成 | Collector 重启后的状态恢复 | P0-3.3、P0-4.3 | 未开始 |
+| 集成 | Socket.IO 推送 | P1-3 | 阻塞 |
+| 手动冒烟 | 一个真实公开 Portfolio ID，记录时间和响应摘要 | P0-2.3 | 未开始 |
+| 手动冒烟 | 3 个交易员 60 分钟 | P0-5.3 | 未开始 |
+| 手动冒烟 | 5 个和 10 个交易员的压测记录 | P0-5.3 | 未开始。先有模板，限额不明时不跑 |
+
+## 必须用真实响应回答
+
+下列问题在看到对应的原始响应或 60 分钟记录之前，答案都是“未回答”。不要根据 PRD 示例填一个看起来合理的结论。
+
+| 问题 | 关闭它的证据 | 影响 |
 | --- | --- | --- |
-| P1-1 | `GET/POST /api/traders`，`PATCH/DELETE /api/traders/:id`，`POST /api/traders/:id/test` | 能增改启停和删除。删除前确认。测试接口只打一次公开请求 |
-| P1-2 | `GET /api/events`、`GET /api/orders`、`GET /api/collector/status`、`GET /api/collector/metrics` | 分页、按交易员、交易对、时间和事件类型筛选 |
-| P1-3 | Collector 写库，API 经事件或 Outbox 用 Socket.IO 推送 | 新事件到达页面。单实例锁，避免两个 Collector 监控同一个交易员 |
-| P1-4 | 总览、交易员、实时事件、订单四个页面 | 展示启用数、运行状态、最近成功时间、1 分钟成功率、P50/P95、最近事件数。事件同时用文字标类型。订单区分委托数量和已成交数量。原始 JSON 可展开 |
+| `order-history` 返回的是订单、成交，还是合并后的操作记录？ | 一份有效 Portfolio 的原始 JSON，外加响应里的状态字段 | P0-2.3、P0-4.2 |
+| `orderId` 是否稳定？同一订单更新时哪些字段会变？ | 同一 ID 的至少两个版本，或记录说明这次样本里没有更新 | P0-4.1、P0-4.2 |
+| 最新记录是否总在第一页？分页排序是否稳定？ | 至少两页样本，或接口明确的排序字段 | P0-3.5、P0-4.4 |
+| 3、5、10 个交易员按 1 秒期望间隔会不会 429？ | 对应规模的手动运行记录，而不是推测 | P0-3.4、P0-5.3 |
+| `orderUpdateTime` 或其他时间字段表示下单、最后更新，还是最后成交？ | 字段在响应中的真实名字，以及和相邻记录对比后的说明 | P0-5.2 |
+| PUBLIC、SIGNAL，以及隐藏持仓的交易员是否都能返回操作记录？ | 每种类型各一次手动请求的状态码和响应摘要 | P0-2.3、P0-5.3 |
+| 同一交易员的部分成交是否会产生多次记录更新？ | 一条订单的连续版本，或样本中不存在部分成交的说明 | P0-4.2 |
 
-本地启动方式是一个开发脚本同时拉起 API、Collector 和 Web。
+## 风险和任务
 
-## 8. Phase 2
-
-阻塞条件：Phase 1 的事件和订单可以复查。
-
-| 编号 | 任务 | 验收 |
-| --- | --- | --- |
-| P2-1 | 按 `traderId + symbol + positionSide` 用已成交数量推算 LONG / SHORT / BOTH | 只累计可确认的成交量。部分成交不把委托数量算进仓位。数据断层标记 `UNVERIFIED`。页面写明“本地推算” |
-| P2-2 | 识别开仓、加仓、减仓、平仓、反手，并关联同一轮交易 | 方向冲突或起点不完整时结果为 `UNKNOWN` |
-| P2-3 | 可用时用 `position-history` 校验，不把它当实时持仓 | 校验差异可见 |
-| P2-4 | K 线复盘、CSV、按交易员 / 交易对 / 时间筛选、历史补采和完整性检查 | 导出的数量和价格仍是十进制字符串 |
-
-`position-history` 和 `transfer-history` 都不是实时持仓源。资金划转 Phase 2 仍不采集。
-
-## 9. Phase 3
-
-阻塞条件：Phase 0–2 稳定，并且单独确认要做跟单。当前任务书只保留门禁，不实现下单。
-
-| 编号 | 门禁 |
+| 风险 | 落到哪项 |
 | --- | --- |
-| P3-1 | 密钥只进后端，用系统密钥或 KMS 加密。前端不能读 Secret。默认无提现权限，建议 IP 白名单。交易权限默认关闭 |
-| P3-2 | 先 Binance Futures Testnet 或模拟模式。用户按交易员显式开启 |
-| P3-3 | 下单前检查余额、精度、最小下单量、持仓模式、交易对白名单、最大仓位、最大杠杆、单笔风险、每日亏损、最大同时持仓数 |
-| P3-4 | 全局 Kill Switch。信号、风控决定、请求参数、交易所响应和最终状态全部留审计记录 |
-| P3-5 | 幂等键加订单状态核对。重复的监控事件不能重复下单 |
+| 网页接口不是稳定公开契约，路径或字段会变 | P0-2.1 隔离请求，P0-2.3 保存 Fixture，P0-2.4 发出 Schema 告警 |
+| 上游数据延迟，无法保证 1 秒内发现真实成交 | P0-5.2 分开报告四类时间，P0-5.3 写明测不到的部分 |
+| 多交易员并发触发限流 | P0-3.2 有界并发，P0-3.4 退避和请求预算 |
+| 分页截断漏掉较早或边界上的记录 | P0-3.5 重叠窗口，P0-4.4 用 Fixture 证明，历史补采不进秒级循环 |
+| 隐藏或未公开的交易，公域拿不到 | 报告数据边界。不推测缺失记录，不绕过访问控制 |
+| 订单语义不足以推算持仓 | P2-1 把事实和推算分开，不能确定时用 `UNKNOWN` / `UNVERIFIED` |
+| 时钟偏差让延迟失真 | P0-5.2 使用 UTC，并记录与可信时间源的偏差 |
+| 第三方 WebSocket 看起来像实时，源数据仍可能滞后 | MVP 不接入 Kopyon。以后若对照，单独测端到端延迟，不把它当成 Binance 原生推送 |
 
-## 10. 测试
+官方 Futures API 和 User Data Stream 只代表密钥所属账户，不能订阅其他交易员的私有成交。监控其他交易员继续用公开网页数据。
 
-### 单元测试
-
-- 字段映射和可选字段缺失
-- 订单主键、版本变化、重复响应
-- 状态转换，以及 `BOTH` / `LONG` / `SHORT`
-- 未知状态不强行分类
-- 金额字符串拒绝 JavaScript number
-
-### 集成测试
-
-- Adapter 的超时、429、5xx、非法 JSON
-- 多交易员并发时单个失败不影响其他任务
-- SQLite 事务和唯一约束
-- Collector 重启后的状态恢复
-- Socket.IO 推送
-
-### 手动冒烟
-
-- 使用真实公开 Portfolio ID
-- 记录测试时间和响应摘要
-- 受请求预算限制
-- 不进入 CI 的常规高频任务
-
-## 11. 必须用真实响应回答
-
-下面这些问题在 P0-2.3 和 P0-5.3 关闭。关闭前不写死结论。
-
-| 问题 | 影响的任务 |
-| --- | --- |
-| `order-history` 返回的是订单、成交，还是合并操作记录？ | P0-2.3、P0-4.2 |
-| `orderId` 是否稳定？更新时哪些字段变化？ | P0-4.1、P0-4.2 |
-| 最新记录是否总在第一页？排序是否稳定？ | P0-3.5、P0-4.4 |
-| 3、5、10 个交易员按 1 秒期望间隔会不会 429？ | P0-3.4、P0-5.3 |
-| `orderUpdateTime` 是下单、最后更新，还是最后成交？ | P0-5.2 |
-| PUBLIC / SIGNAL、隐藏持仓是否都能返回记录？ | P0-2.3、P0-5.3 |
-| 部分成交是否会多次更新同一条记录？ | P0-4.2 |
-
-## 12. 风险与对应任务
-
-| 风险 | 处理任务 |
-| --- | --- |
-| 网页接口路径或字段变化 | P0-2.4，Fixture 和 Adapter 隔离 |
-| 上游延迟不受本项目控制 | P0-5.2，分开报告四类时间 |
-| 多交易员触发限流 | P0-3.2、P0-3.4 |
-| 分页截断造成漏记 | P0-3.5、P0-4.4 |
-| 未公开交易无法获取 | 报告数据边界，不补造记录 |
-| 订单语义不足以推算持仓 | Phase 2 才做，事实和推算分开 |
-| 时钟偏差扭曲延迟 | P0-5.2 记录时钟偏差，内部使用 UTC |
-| 第三方 WebSocket 看起来像实时，源数据仍可能滞后 | MVP 不接入。以后若对照，单独测量端到端延迟 |
-
-第三方服务 Kopyon 只作为备选对照，不进入当前依赖。官方 Futures API 和 User Data Stream 只代表密钥所属账户，不能订阅其他交易员的私有成交。
-
-## 13. 模块边界
+## 模块边界
 
 | 模块 | 负责 | 不负责 |
 | --- | --- | --- |
 | `packages/binance-copy` | 公开 HTTP、解析、映射 | 数据库、事件去重、调度 |
-| `packages/domain` | 版本比较、事件分类、以后的持仓推算 | Binance SDK |
+| `packages/domain` | 版本比较、事件分类；Phase 2 以后的持仓推算 | Binance SDK |
 | `packages/database` | 原始响应、订单、事件、交易员、指标 | 请求 Binance |
 | `apps/collector` | 调度、差异、调用领域层和仓储 | 页面 |
 | `apps/api` | CRUD、查询、健康状态、Socket.IO | 直接刮页面 |
 | `apps/web` | 展示和操作本项目数据 | 浏览器直接请求 Binance |
 
-当前 `apps/web` 是云端操作台：任务状态写在前端数据里，交易员清单在浏览器本地。它还不是 Phase 1 的监控台。
+## 下一步
+
+领取的下一项是：手动的公开 `order-history` 调用、保存 Fixture、再按这份响应做字段映射。对应 P0-2.2 的发送客户端和 P0-2.3 的映射。
+
+顺序：
+
+1. 先把客户端和 Mock 错误分类做出来，确认超时和非法 JSON 不会打崩进程。
+2. 再用一个公开 Portfolio ID 手动请求一次。保存响应体，不保存请求头里的身份信息。
+3. 只根据这份 Fixture 写映射。响应里没有的键保持 `null`。不要把猜测的字段名写进业务判断。
+4. CI 继续只跑 Fixture 和 Mock。
+
+本轮没有发这趟请求，也没有写映射。
+
+## 安全约束
+
+- 只采集不需要个人账户授权的公开信息。
+- 不收集、不存储其他人的 Cookie、Token 或私有账户数据。请求构造测试已经检查这些头不存在。
+- 不绕过登录、验证码、访问控制或地域限制。
+- 遵守 Binance 网站条款、接口限额和适用法律。429 要退避，不能靠换头继续打。
+- `.env` 和 `traders.json` 不进 Git。日志不打印密钥和敏感请求头。
+- 价格、数量、盈亏用十进制字符串或 Decimal，不用 JavaScript 浮点数做资金计算。
+- 跟单阶段默认禁止提现权限。交易权限默认关闭。先 Testnet。每笔下单经过风控。必须有 Kill Switch 和幂等键。这些现在都阻塞，不能提前实现。
+
+## 验证记录
+
+2026-12-09 在仓库根目录执行 `pnpm check`：
+
+- `pnpm lint` 通过。
+- `pnpm typecheck` 通过，包括根 `tsc` 和 `apps/web` 的 `tsc`。
+- Vitest 11 个文件、31 个测试通过。
+
+这次检查没有向 Binance 发请求。Collector 测试断言 `network=not-called`，`dev` 的轮询状态是 `not-implemented`。
