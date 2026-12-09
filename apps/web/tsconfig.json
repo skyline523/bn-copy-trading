@@ -12,7 +12,14 @@
     "isolatedModules": true,
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@copypulse/contracts": ["../../packages/contracts/src/index.ts"],
+      "@copypulse/domain/position": ["../../packages/domain/src/position.ts"],
+      "@copypulse/domain/risk": ["../../packages/domain/src/risk.ts"],
+      "@copypulse/binance-copy/parse": ["../../packages/binance-copy/src/parse-order-history.ts"]
+    }
   },
   "include": ["src", "vite.config.ts"],
   "exclude": ["src/**/*.test.ts"]

@@ -7,6 +7,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@copypulse/binance-copy": "workspace:*",
+    "@copypulse/contracts": "workspace:*",
+    "@copypulse/domain": "workspace:*",
     "drizzle-orm": "^0.44.7"
   }
 }

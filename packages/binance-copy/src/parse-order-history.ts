@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { stableHash } from "@copypulse/domain/hash";
 import {
   positionSideSchema,
   publicTraderOrderSchema,
@@ -166,21 +166,19 @@ function mapRecord(
 }
 
 function fallbackOrderId(record: Record<string, unknown>): string {
-  return createHash("sha256")
-    .update(
-      JSON.stringify([
-        record.symbol,
-        record.side,
-        record.positionSide,
-        record.type,
-        record.executedQty,
-        record.avgPrice,
-        record.totalPnl,
-        record.orderTime,
-        record.orderUpdateTime,
-      ]),
-    )
-    .digest("hex");
+  return stableHash(
+    JSON.stringify([
+      record.symbol,
+      record.side,
+      record.positionSide,
+      record.type,
+      record.executedQty,
+      record.avgPrice,
+      record.totalPnl,
+      record.orderTime,
+      record.orderUpdateTime,
+    ]),
+  );
 }
 
 function integerField(value: unknown): number | null {

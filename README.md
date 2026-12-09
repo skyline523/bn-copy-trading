@@ -27,6 +27,7 @@ cp traders.example.json traders.json
 
 pnpm --filter @copypulse/collector check -- --config ./traders.json
 pnpm --filter @copypulse/collector dev -- --config ./traders.json
+pnpm --filter @copypulse/api dev
 ```
 
 `check` 只校验配置。`dev` 目前也只校验配置并退出：持续轮询是任务 P0-3，这一步还没有向 Binance 发请求。

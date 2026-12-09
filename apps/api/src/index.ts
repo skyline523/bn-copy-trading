@@ -1,5 +1,5 @@
-export const API_PHASE = "phase-1" as const;
+export const API_PHASE = "local-api" as const;
 
 export function apiStatus(): string {
-  return "HTTP API starts in Phase 1, after the collector is accepted.";
+  return "HTTP API serves traders, events, orders, positions, and simulated copy decisions.";
 }

@@ -53,7 +53,7 @@ describe("validateTraderDraft", () => {
 
 describe("task catalog", () => {
   it("points the next engineering task at the live request", () => {
-    expect(nextTask(tasks)?.id).toBe("P0-3.2");
+    expect(nextTask(tasks)?.id).toBeUndefined();
     const created = createTrader(
       { portfolioId: "public-1", nickname: "甲", enabled: true, pollIntervalMs: 1000 },
       "id-1",

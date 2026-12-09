@@ -1,16 +1,21 @@
 import { useMemo, useState } from "react";
 import { filterTasks, nextTask, taskCounts, tasks, type TaskPhase } from "./model";
+import { MonitorPanels } from "./MonitorPanels";
 import { Overview } from "./Overview";
 import { TaskList } from "./TaskList";
 import { TraderBoard } from "./TraderBoard";
 import { readTraders, writeTraders, type KeyValueStore } from "./storage";
 
-type Page = "overview" | "tasks" | "traders";
+type Page = "overview" | "tasks" | "traders" | "events" | "orders" | "positions" | "copy";
 
 const pages: { id: Page; label: string }[] = [
   { id: "overview", label: "总览" },
   { id: "tasks", label: "任务" },
   { id: "traders", label: "交易员" },
+  { id: "events", label: "事件" },
+  { id: "orders", label: "订单" },
+  { id: "positions", label: "持仓" },
+  { id: "copy", label: "跟单" },
 ];
 
 export function App() {
@@ -56,6 +61,9 @@ export function App() {
         <TaskList phase={phase} onPhase={setPhase} items={filterTasks(tasks, phase)} />
       ) : null}
       {page === "traders" ? <TraderBoard traders={traders} onChange={updateTraders} /> : null}
+      {page === "events" || page === "orders" || page === "positions" || page === "copy" ? (
+        <MonitorPanels page={page} />
+      ) : null}
     </main>
   );
 }

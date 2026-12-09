@@ -3,8 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Phase 1 NestJS API and Socket.IO gateway. Not started.",
-  "exports": {
-    ".": "./src/index.ts"
+  "description": "Local HTTP API for traders, events, positions, and simulated copy trading.",
+  "scripts": {
+    "dev": "tsx src/main.ts",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@copypulse/binance-copy": "workspace:*",
+    "@copypulse/config": "workspace:*",
+    "@copypulse/database": "workspace:*",
+    "@copypulse/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.21.0"
   }
 }

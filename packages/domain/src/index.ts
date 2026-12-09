@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { stableHash } from "./hash";
 
 export interface OrderVersionSnapshot {
   status: string | null;
@@ -58,5 +58,5 @@ export function buildEventDedupeKey(input: {
 }
 
 function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
+  return stableHash(value);
 }

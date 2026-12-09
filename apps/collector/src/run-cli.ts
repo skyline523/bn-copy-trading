@@ -1,10 +1,15 @@
+import { mkdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { ADAPTER_PHASE } from "@copypulse/binance-copy";
+import { ADAPTER_PHASE, parseOrderHistory, requestOrderHistory } from "@copypulse/binance-copy";
 import { loadProjectEnv, parseEnv, type AppEnv } from "@copypulse/config";
 import { tradersFileSchema, type TradersFile } from "@copypulse/contracts";
+import { createStore, migrate, openDatabase } from "@copypulse/database";
+import { observedLagMs } from "@copypulse/domain/metrics";
 import { ZodError } from "zod";
+import { formatEventLine, formatMetricLine, formatMonitorLine } from "./format";
+import { runScheduler, type PollOutcome, type ScheduledTrader } from "./scheduler";
 
 const placeholderId = /replace_with/i;
 
@@ -15,6 +20,8 @@ export interface CliIo {
   cwd: string;
   loadEnvFile: boolean;
   now: () => Date;
+  bindSignals?: boolean;
+  pollTrader?: (trader: ScheduledTrader, pageNumber: number) => Promise<PollOutcome>;
 }
 
 export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Promise<number> {
@@ -25,6 +32,8 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
     cwd: partial.cwd ?? process.cwd(),
     loadEnvFile: partial.loadEnvFile ?? true,
     now: partial.now ?? (() => new Date()),
+    bindSignals: partial.bindSignals ?? true,
+    ...(partial.pollTrader ? { pollTrader: partial.pollTrader } : {}),
   };
 
   let command = "dev";
@@ -125,11 +134,12 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
     configPath,
   };
 
-  if (json) {
+  if (json && command === "check") {
     io.log(JSON.stringify(summary));
     return 0;
   }
 
+  if (!json) {
   io.log(
     stamp(
       io.now(),
@@ -155,24 +165,165 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
       ),
     );
   }
-  if (command !== "check") {
-    io.log(
-      stamp(
+  }
+  if (command === "check") return 0;
+
+  const stop = { value: false };
+  const onStop = () => {
+    stop.value = true;
+  };
+  if (io.bindSignals) {
+    process.on("SIGINT", onStop);
+    process.on("SIGTERM", onStop);
+  }
+  try {
+    const scheduled = traders.traders
+      .filter((trader) => trader.enabled)
+      .map((trader) => ({
+        id: trader.portfolioId,
+        portfolioId: trader.portfolioId,
+        nickname: trader.nickname,
+        enabled: true,
+        pollIntervalMs: trader.pollIntervalMs ?? env.COLLECTOR_POLL_INTERVAL_MS,
+      }));
+    const pollTrader = io.pollTrader ?? (await livePoller(io, env, traders.traders));
+    const result = await runScheduler({
+      traders: scheduled,
+      maxConcurrency: env.COLLECTOR_MAX_CONCURRENCY,
+      once: command === "once",
+      now: () => io.now().getTime(),
+      sleep: (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms)),
+      random: Math.random,
+      shouldStop: () => stop.value,
+      pollTrader: async (trader, pageNumber) => {
+        const outcome = await pollTrader(trader, pageNumber);
+        for (const line of outcome.lines) io.log(line);
+        return outcome;
+      },
+    });
+    const summaryLine = {
+      ...summary,
+      network: io.pollTrader ? "mocked" : "requested",
+      polling: command,
+      polls: result.polls,
+    };
+    io.log(json ? JSON.stringify(summaryLine) : formatMonitorLine(io.now(), "INFO", `polls=${result.polls}`));
+    return 0;
+  } catch (error) {
+    io.error(formatError(error));
+    return 1;
+  } finally {
+    if (io.bindSignals) {
+      process.off("SIGINT", onStop);
+      process.off("SIGTERM", onStop);
+    }
+  }
+}
+
+async function livePoller(
+  io: CliIo,
+  env: AppEnv,
+  configured: TradersFile["traders"],
+): Promise<(trader: ScheduledTrader, pageNumber: number) => Promise<PollOutcome>> {
+  const databasePath = resolve(io.cwd, env.DATABASE_URL.replace(/^file:/, ""));
+  mkdirSync(dirname(databasePath), { recursive: true });
+  const database = openDatabase(databasePath);
+  migrate(database);
+  const store = createStore(database);
+  const owner = `collector-${process.pid}`;
+  if (!store.acquireLock(owner, io.now().getTime())) {
+    throw new Error("Another collector already holds the lock.");
+  }
+  const ids = new Map<string, string>();
+  for (const trader of configured) {
+    const row = store.upsertTrader({
+      portfolioId: trader.portfolioId,
+      nickname: trader.nickname,
+      enabled: trader.enabled,
+      pollIntervalMs: trader.pollIntervalMs ?? env.COLLECTOR_POLL_INTERVAL_MS,
+      now: io.now().getTime(),
+    });
+    ids.set(trader.portfolioId, row.id);
+  }
+  return async (trader, pageNumber) => {
+    const started = io.now().getTime();
+    const response = await requestOrderHistory({
+      baseUrl: env.BINANCE_BASE_URL,
+      portfolioId: trader.portfolioId,
+      pageNumber,
+      pageSize: 20,
+      timeoutMs: env.COLLECTOR_REQUEST_TIMEOUT_MS,
+      now: () => io.now().getTime(),
+    });
+    const received = io.now().getTime();
+    const traderId = ids.get(trader.portfolioId) ?? trader.id;
+    if (!response.ok) {
+      return {
+        ok: false,
+        retryAfterMs: response.retryAfterMs,
+        durationMs: response.durationMs ?? received - started,
+        processingMs: 0,
+        records: 0,
+        newEvents: 0,
+        statusCode: response.statusCode,
+        latestExchangeTime: null,
+        lines: [
+          formatMonitorLine(
+            io.now(),
+            "WARN",
+            `trader=${trader.nickname} code=${response.code} retryIn=${response.retryAfterMs ?? 0}ms`,
+          ),
+        ],
+      };
+    }
+    const parsed = parseOrderHistory(response.bodyText, traderId);
+    const detectedAt = io.now().getTime();
+    const applied = store.applyCycle({
+      traderId,
+      requestedAt: response.requestStartedAt,
+      receivedAt: response.responseReceivedAt,
+      detectedAt,
+      statusCode: response.statusCode,
+      durationMs: response.durationMs,
+      bodyText: response.bodyText,
+      orders: parsed.orders.map((item) => ({ order: item.order, confidence: item.confidence })),
+      alerts: parsed.alerts,
+      errorCode: parsed.upstream?.success === false ? parsed.upstream.code : null,
+      recordCount: parsed.orders.length,
+      latestExchangeTime: parsed.orders.reduce<number | null>(
+        (latest, item) => Math.max(latest ?? 0, item.order.updatedAt ?? 0) || latest,
+        null,
+      ),
+    });
+    const lines = [
+      formatMonitorLine(
         io.now(),
         "INFO",
-        "polling loop is task P0-3 and is not implemented. No Binance request was sent.",
+        `trader=${trader.nickname} poll=success duration=${response.durationMs}ms records=${parsed.orders.length}`,
       ),
+      ...applied.events.map((event) => formatEventLine(io.now(), trader.nickname, event)),
+    ];
+    const lag = observedLagMs(
+      detectedAt,
+      applied.events[0]?.eventTimeExchange ?? null,
     );
-  }
-  return 0;
+    lines.push(formatMetricLine(io.now(), trader.nickname, detectedAt - received, lag));
+    return {
+      ok: parsed.upstream?.success !== false,
+      retryAfterMs: null,
+      durationMs: response.durationMs,
+      processingMs: detectedAt - received,
+      records: parsed.orders.length,
+      newEvents: applied.events.length,
+      statusCode: response.statusCode,
+      latestExchangeTime: applied.events[0]?.eventTimeExchange ?? null,
+      lines,
+    };
+  };
 }
 
 function stamp(now: Date, level: string, message: string): string {
-  const hours = String(now.getUTCHours()).padStart(2, "0");
-  const minutes = String(now.getUTCMinutes()).padStart(2, "0");
-  const seconds = String(now.getUTCSeconds()).padStart(2, "0");
-  const millis = String(now.getUTCMilliseconds()).padStart(3, "0");
-  return `[${hours}:${minutes}:${seconds}.${millis}Z] [${level}] ${message}`;
+  return formatMonitorLine(now, level, message);
 }
 
 function formatError(error: unknown): string {
@@ -194,7 +345,7 @@ Options:
   --log-level <level>     fatal|error|warn|info|debug|trace
   --poll-interval <ms>    Desired poll interval. Default: 1000
   --max-concurrency <n>   Bounded trader concurrency, 1-10. Default: 3
-  --once                  Validate config and exit. Polling is not implemented yet.
+  --once                  Poll each enabled trader once and exit.
   --json                  Print one JSON summary
   --help                  Show this help
 `;

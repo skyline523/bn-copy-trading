@@ -44,16 +44,41 @@ describe("runCli", () => {
     expect(output.logs.join("\n")).not.toContain("not implemented");
   });
 
-  it("prints JSON for dev and reports that polling is not implemented", async () => {
+  it("polls enabled traders once and prints only fields that exist", async () => {
     const cwd = await withTraders({
-      traders: [{ portfolioId: "public-a", nickname: "Trader A", enabled: true }],
+      traders: [
+        { portfolioId: "public-a", nickname: "Trader A", enabled: true },
+        { portfolioId: "public-b", nickname: "Trader B", enabled: false },
+      ],
     });
     const output = capture();
-    const code = await runCli(["dev", "--json"], { ...output.io, cwd });
+    const calls: string[] = [];
+    const code = await runCli(["once", "--json"], {
+      ...output.io,
+      cwd,
+      bindSignals: false,
+      pollTrader: async (trader) => {
+        calls.push(trader.portfolioId);
+        return {
+          ok: true,
+          retryAfterMs: null,
+          durationMs: 4,
+          processingMs: 1,
+          records: 1,
+          newEvents: 1,
+          statusCode: 200,
+          latestExchangeTime: 10,
+          lines: ["[13:10:01.125Z] [NEW_ORDER] trader=Trader A symbol=BTCUSDT qty=0.20500000"],
+        };
+      },
+    });
     expect(code).toBe(0);
-    const summary = JSON.parse(output.logs[0] ?? "{}") as { network: string; polling: string };
-    expect(summary.network).toBe("not-called");
-    expect(summary.polling).toBe("not-implemented");
+    expect(calls).toEqual(["public-a"]);
+    expect(output.logs.join("\n")).toContain("NEW_ORDER");
+    expect(output.logs.join("\n")).not.toContain("price=");
+    const summary = JSON.parse(output.logs.at(-1) ?? "{}") as { network: string; polls: number };
+    expect(summary.network).toBe("mocked");
+    expect(summary.polls).toBe(1);
   });
 
   it("rejects placeholder portfolio ids and a missing file", async () => {

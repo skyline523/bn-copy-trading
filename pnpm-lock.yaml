@@ -33,7 +33,24 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.7)(tsx@4.23.15)
 
-  apps/api: {}
+  apps/api:
+    dependencies:
+      '@copypulse/binance-copy':
+        specifier: workspace:*
+        version: link:../../packages/binance-copy
+      '@copypulse/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      '@copypulse/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@copypulse/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+    devDependencies:
+      tsx:
+        specifier: ^4.21.0
+        version: 4.23.15
 
   apps/collector:
     dependencies:
@@ -46,6 +63,12 @@ importers:
       '@copypulse/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@copypulse/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@copypulse/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -84,6 +107,9 @@ importers:
       '@copypulse/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@copypulse/domain':
+        specifier: workspace:*
+        version: link:../domain
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -102,6 +128,15 @@ importers:
 
   packages/database:
     dependencies:
+      '@copypulse/binance-copy':
+        specifier: workspace:*
+        version: link:../binance-copy
+      '@copypulse/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@copypulse/domain':
+        specifier: workspace:*
+        version: link:../domain
       drizzle-orm:
         specifier: ^0.44.7
         version: 0.44.7
