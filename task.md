@@ -27,19 +27,17 @@
 | 标准订单、事件、交易员配置 | 已完成 | `packages/contracts`。价格和数量只接受十进制字符串 |
 | 环境变量 | 已完成 | `packages/config`。默认轮询间隔 1000ms，并发 1–10 |
 | 日志脱敏 | 已完成 | `packages/logger` 会抹掉密钥、Cookie、Authorization |
-| 公开 `order-history` 请求构造 | 部分完成 | `buildOrderHistoryRequest` 只生成 URL、方法和请求头，不发送 |
+| 公开 `order-history` 请求 | 已完成到映射 | 能发请求并分类错误。2026-12-09 的公开响应已映射，见 `docs/DATA-SOURCE.md` |
 | 订单键、版本摘要、事件去重键 | 部分完成 | `packages/domain` 的纯函数。采集循环没有调用它们 |
-| Drizzle 表结构 | 部分完成 | `packages/database/src/schema.ts` 有五张表。没有 SQLite 驱动、连接、迁移或写入 |
+| SQLite | 已完成连接和迁移 | `node:sqlite` 执行 `001_init.sql`。采集循环还不会写入。原始响应保留期限仍在 P0-4.3 |
 | Collector `check` / `dev` / `once` | 部分完成 | 校验 `traders.json` 后退出。三个命令都不轮询，也不访问 Binance |
 | 本地任务操作台 | 已完成其自身范围 | `apps/web` 可浏览任务索引，并把公开 Portfolio ID 记在浏览器 `localStorage` |
 
 ### 明确还没做
 
 - Phase 0 轮询循环、有界并发、退避、优雅退出。
-- 任何发往 Binance 的 HTTP，包括一次真实 `order-history`。
-- 原始响应 Fixture，以及根据真实字段做的订单映射。
-- 429、5xx、非法 JSON、无效 Portfolio ID 的运行时处理。
-- SQLite 连接、事务、订单 upsert、事件写入。
+- 采集循环里的持续请求。适配器可以发单次请求，CI 只用 Mock。
+- SQLite 事务里的订单 upsert 和事件写入。连接和迁移已经有了。
 - 终端里的 `NEW_ORDER` / `ORDER_UPDATED` / `METRIC` 行，以及 P50 / P95 / P99。
 - 60 分钟实测报告。
 - Phase 1 监控台：事件流、订单页、采集健康、Socket.IO。`apps/api` 仍是占位。
@@ -62,7 +60,7 @@
 | 里程碑 | 用户能看到什么 | 进入条件 | 状态 |
 | --- | --- | --- | --- |
 | M0 骨架 | `pnpm check` 通过，命令不发网络请求 | 无 | 已完成 |
-| M1 适配器 | 一份真实响应被保存，并映射成标准订单；坏响应有明确错误 | M0 | 未开始 |
+| M1 适配器 | 一份真实响应被保存，并映射成标准订单；坏响应有明确错误 | M0 | 已完成 |
 | M2 调度 | 多个交易员按预算轮询，单个失败不拖垮其他任务 | M1 能发请求 | 未开始 |
 | M3 变化检测 | 相同响应不重复打印；字段变化才出现更新事件，并且原始响应已落库 | M1 的映射和一次成功拉取 | 未开始 |
 | M4 报告 | 60 分钟记录把轮询间隔、请求耗时、检测耗时、observedLag 分开 | M2 与 M3 | 未开始 |
@@ -87,12 +85,12 @@
 | P0-1.4 | 已完成 | `packages/contracts` |
 | P0-1.5 | 已完成 | `packages/config` |
 | P0-1.6 | 已完成 | `packages/logger` |
-| P0-1.7 | 部分完成 | `packages/database` 表结构草案 |
+| P0-1.7 | 已完成 | SQLite 连接和初始迁移 |
 | P0-1.8 | 已完成 | Collector 配置校验命令 |
-| P0-2.1 | 部分完成 | 公开 `order-history` 请求构造 |
-| P0-2.2 | 未开始 | 发送请求并分类超时、429、5xx、非法 JSON |
-| P0-2.3 | 未开始 | 真实 Fixture 与字段映射 |
-| P0-2.4 | 未开始 | 解析失败时发出 `PARSER_SCHEMA_CHANGED` |
+| P0-2.1 | 已完成 | 公开 `order-history` 请求构造 |
+| P0-2.2 | 已完成 | 发送请求并分类超时、429、5xx、非法 JSON |
+| P0-2.3 | 已完成 | 真实 Fixture 与字段映射 |
+| P0-2.4 | 已完成 | 解析失败时发出 `PARSER_SCHEMA_CHANGED` |
 | P0-3.1 | 部分完成 | 从文件读取多个交易员 |
 | P0-3.2 | 未开始 | 有界并发队列 |
 | P0-3.3 | 未开始 | 每个交易员独立的轮询状态 |
@@ -188,15 +186,15 @@
 
 ### P0-1.7 表结构草案
 
-- 状态：部分完成
+- 状态：已完成
 - 依赖：P0-1.4
 - 文件：`packages/database/src/schema.ts`、`packages/database/src/schema.test.ts`、`packages/database/package.json`
 - 步骤：
   1. 已声明 `traders`、`raw_snapshots`、`orders`、`monitor_events`、`collector_metrics`。
   2. 订单唯一索引是 `trader_id + source_order_id`。事件 `dedupe_key` 唯一。
   3. 数量、价格、均价、已实现盈亏使用 TEXT。
-- 验收：表名、唯一索引和金额列类型有测试。连接和迁移还没有，所以这项保持部分完成。
-- 不做：不安装 `better-sqlite3` 来假装已经能写入。不在没有响应样本时发明原始 JSON 的保留清理任务之外的字段。保留期限放到 P0-4.3。
+- 验收：表名、唯一索引和金额列类型有测试。`openDatabase` 加 `001_init.sql` 能建表，重复的 `trader_id + source_order_id` 会触发 UNIQUE。
+- 不做：采集器还不会把响应写入这些表。原始响应保留期限仍在 P0-4.3。运行时使用 Node 自带的 `node:sqlite`，没有额外安装 `better-sqlite3`。
 
 ### P0-1.8 Collector 配置校验
 
@@ -213,19 +211,19 @@
 
 ### P0-2.1 构造公开 order-history 请求
 
-- 状态：部分完成
+- 状态：已完成
 - 依赖：P0-1.4
 - 文件：`packages/binance-copy/src/index.ts`、`packages/binance-copy/src/index.test.ts`
 - 步骤：
   1. 已生成 `POST https://www.binance.com/bapi/futures/v1/friendly/future/copy-trade/lead-portfolio/order-history`。
   2. 请求体只有 `portfolioId`、`pageNumber`、`pageSize`。`pageSize` 限制在 1–50。
   3. 请求头只有 `accept`、`content-type`、`clienttype: web`、`origin`、`referer`、`user-agent`。
-- 验收：测试确认没有 Cookie、Authorization、CSRF 头。`ADAPTER_PHASE` 仍是 `request-builder`。
-- 不做：不调用 `fetch` 或 undici。不附带登录态。不把这份请求当成已经验证过的官方契约。
+- 验收：测试确认没有 Cookie、Authorization、CSRF 头。发送由 P0-2.2 负责。
+- 不做：不附带登录态。不把这份请求当成官方稳定契约。
 
 ### P0-2.2 发送请求并分类错误
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.1、P0-1.5
 - 文件：待建 `packages/binance-copy/src/client.ts`、`packages/binance-copy/src/client.test.ts`
 - 步骤：
@@ -239,9 +237,10 @@
 
 ### P0-2.3 真实 Fixture 与字段映射
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.2 的客户端可以发一次手动请求
-- 文件：待建 `packages/binance-copy/fixtures/order-history/`、`packages/binance-copy/src/map-order.ts`、`docs/DATA-SOURCE.md`
+- 文件：`packages/binance-copy/fixtures/order-history/`、`packages/binance-copy/src/parse-order-history.ts`、`docs/DATA-SOURCE.md`
+- 结果：2026-12-09 22:18（Asia/Shanghai）的公开响应没有 `orderId`。`executedQty`、`avgPrice`、`totalPnl` 按原文字符串保存。委托价格、委托数量和状态保持 `null`。订单身份是 fallback。
 - 步骤：
   1. 在本机用一个公开 Portfolio ID 手动发一次 `POST /lead-portfolio/order-history`。请求不带 Cookie、Token、账号头。
   2. 把响应原文存成 Fixture。记录采集时间、HTTP 状态和顶层键名。只记录响应里实际出现的键。
@@ -254,7 +253,7 @@
 
 ### P0-2.4 Schema 告警
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.3
 - 文件：`packages/binance-copy` 的映射结果、后续由 Collector 写成 `PARSER_SCHEMA_CHANGED`
 - 步骤：

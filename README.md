@@ -49,8 +49,8 @@ packages/contracts 订单、事件、交易员配置的 Zod 模型
 packages/config    环境变量
 packages/logger    Pino，日志里会抹掉密钥和 Cookie
 packages/domain    订单键、版本摘要、事件去重键
-packages/binance-copy  公开 order-history 请求构造，尚未发送
-packages/database  Drizzle 表结构，尚未连接 SQLite
+packages/binance-copy  公开 order-history 请求、错误分类和字段映射
+packages/database  Drizzle 表结构，并用 node:sqlite 做初始迁移
 ```
 
 ## 边界

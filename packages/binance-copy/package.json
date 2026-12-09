@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@copypulse/contracts": "workspace:*",
     "zod": "^3.25.76"
   }
 }
