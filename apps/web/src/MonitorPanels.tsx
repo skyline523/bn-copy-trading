@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { parseOrderHistory } from "@copypulse/binance-copy/parse";
-import { inferPositions } from "@copypulse/domain/position";
-import { evaluateRisk } from "@copypulse/domain/risk";
-import fixtureText from "../../../packages/binance-copy/fixtures/order-history/2026-12-09-public.json?raw";
+import { evaluateRisk } from "./sample/risk";
+import { inferPositions } from "./sample/position";
+import { parseOrderHistory } from "./sample/parse";
+import fixtureText from "./sample/order-history.json?raw";
 
 type Page = "events" | "orders" | "positions" | "copy";
 
