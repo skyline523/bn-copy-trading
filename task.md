@@ -10,18 +10,11 @@
 | 本文 | 按顺序领取的工程任务。不是 PRD 的拷贝 |
 | 字段规则 | 订单字段名、时间字段语义、分页顺序，全部以真实 `order-history` 响应为准。PRD 示例和参考仓库只是研究线索，不能写进映射代码 |
 
-## 本地路径
+## 使用位置
 
-Windows 上的目标目录是 `D:\Project\bn-copy-trading`。代码在这个 Git 仓库里。当前构建环境是 Linux，没有 `D:` 盘，`/mnt` 也是空的，所以没有把文件写到那台 Windows 电脑的 `D:\Project`。
+云端操作台是 https://copy-pulse.apps.grok.bot 。在那里查看任务，并把公开 Portfolio ID 记在当前浏览器。采集进程不读取这份清单，也不向 Binance 发请求。
 
-```powershell
-git clone https://github.com/skyline523/bn-copy-trading.git D:\Project\bn-copy-trading
-cd D:\Project\bn-copy-trading
-pnpm install
-pnpm check
-```
-
-克隆之后，仓库根目录就是项目。`traders.json` 和 `.env` 被 git 忽略，只在本机保存。
+仓库就是项目本体。本地继续开发时，在仓库根目录执行 `pnpm install` 和 `pnpm check`。`traders.json` 与 `.env` 被 git 忽略，只留在本机。
 
 ## 当前状态
 
@@ -155,7 +148,7 @@ pnpm check
 - 步骤：
   1. 环境样例包含 `DATABASE_URL`、`BINANCE_BASE_URL`、轮询间隔、并发、超时、重试。
   2. 忽略 `.env`、`traders.json`、`data/`、`*.db`。
-  3. README 写明 Windows 克隆到 `D:\Project\bn-copy-trading`，并说明构建机器没有写入该盘。
+  3. README 写明云端操作台地址，以及本地开发用的 `pnpm check`。
 - 验收：复制样例后，占位 Portfolio ID 会被 Collector 拒绝。
 - 不做：不提交真实 Portfolio ID、Cookie 或 API Key。
 

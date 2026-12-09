@@ -4,18 +4,9 @@ Binance Futures 公域带单监控。当前阶段是 Phase 0：先把公开订�
 
 产品需求在 [docs/PRD.md](docs/PRD.md)。可执行任务和验收清单在 [task.md](task.md)。
 
-## 本地目录
+## 云端操作台
 
-在 Windows 上把仓库放到：
-
-```powershell
-git clone https://github.com/skyline523/bn-copy-trading.git D:\Project\bn-copy-trading
-cd D:\Project\bn-copy-trading
-pnpm install
-pnpm check
-```
-
-这份代码写在 Git 仓库里。当前构建环境是 Linux，没有 `D:` 盘，所以没有直接写入你电脑上的 `D:\Project`。
+打开 https://copy-pulse.apps.grok.bot 查看任务，并在浏览器里维护公开交易员。清单保存在当前浏览器。采集器还不会向 Binance 发请求。
 
 ## 环境
 
@@ -40,7 +31,7 @@ pnpm --filter @copypulse/collector dev -- --config ./traders.json
 
 `check` 只校验配置。`dev` 目前也只校验配置并退出：持续轮询是任务 P0-3，这一步还没有向 Binance 发请求。
 
-可选的本地操作台：
+本地开发时启动同一套页面：
 
 ```bash
 pnpm --filter @copypulse/web dev
