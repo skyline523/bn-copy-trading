@@ -24,7 +24,7 @@ export function App() {
   const [traders, setTraders] = useState(() => readTraders(browserStore()));
   const counts = useMemo(() => taskCounts(tasks), []);
   const upcoming = nextTask(tasks);
-  const [collectorLabel, setCollectorLabel] = useState("采集未连接");
+  const [collectorLabel, setCollectorLabel] = useState("币安公开读取");
 
   useEffect(() => {
     let cancelled = false;
@@ -33,9 +33,9 @@ export function App() {
         const response = await fetch("/api/collector/status");
         if (!response.ok) throw new Error("offline");
         const body = (await response.json()) as { running: boolean };
-        if (!cancelled) setCollectorLabel(body.running ? "采集运行中" : "采集已停止");
+        if (!cancelled) setCollectorLabel(body.running ? "采集运行中" : "币安公开读取");
       } catch {
-        if (!cancelled) setCollectorLabel("采集未连接");
+        if (!cancelled) setCollectorLabel("币安公开读取");
       }
     }
     void load();

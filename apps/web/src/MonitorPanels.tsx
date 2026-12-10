@@ -3,11 +3,13 @@ import { io } from "socket.io-client";
 import { SampleChart } from "./SampleChart";
 import { evaluateRisk } from "./sample/risk";
 import { comparePositionSnapshots, inferPositions } from "./sample/position";
+import { messagesFromBody, readTraderOrders } from "./sample/binance-live";
 import { parseOrderHistory } from "./sample/parse";
+import { readTraders } from "./storage";
 import fixtureText from "./sample/order-history.json?raw";
 
 type Page = "events" | "orders" | "positions" | "copy";
-type LiveState = "checking" | "connected" | "offline" | "sample";
+type LiveState = "checking" | "connected" | "offline" | "sample" | "binance";
 
 interface LiveEvent {
   eventType: string;
@@ -81,10 +83,90 @@ export function MonitorPanels({ page }: { page: Page }) {
         setLive("connected");
         setSampleNote("");
       } catch {
-        if (!cancelled) setLive((current) => (current === "sample" ? current : "offline"));
+        if (!cancelled) await loadFromBinance();
       }
     }
+    async function loadFromBinance() {
+      const traders = readTraders(window.localStorage).filter((trader) => trader.enabled);
+      if (traders.length === 0) {
+        setLive("offline");
+        setSampleNote("先在「交易员」页添加公开 Portfolio ID。添加后这里会向币安读取带单记录。");
+        return;
+      }
+      const nextEvents: LiveEvent[] = [];
+      const nextOrders: Array<Record<string, unknown>> = [];
+      const notes: string[] = [];
+      const detectedAt = Date.now();
+      for (const trader of traders) {
+        const result = await readTraderOrders(trader.portfolioId);
+        if (cancelled) return;
+        if (!result.ok || !result.bodyText) {
+          notes.push(`${trader.nickname}：${result.error ?? `HTTP ${result.statusCode}`}`);
+          continue;
+        }
+        const mapped = messagesFromBody(result.bodyText, trader.nickname);
+        notes.push(`${trader.nickname}：${mapped.length} 条，${result.durationMs} ms`);
+        for (const item of mapped) {
+          nextEvents.push({
+            eventType: "ORDER_DISCOVERED",
+            traderId: trader.nickname,
+            detectedAt,
+            eventTimeExchange: item.order.updatedAt,
+            orderId: item.order.orderId,
+            payload: {
+              symbol: item.order.symbol,
+              side: item.order.side,
+              positionSide: item.order.positionSide,
+              executedQuantity: item.order.executedQuantity,
+              price: item.order.price,
+              avgPrice: item.order.avgPrice,
+              status: item.order.status,
+              confidence: item.confidence,
+            },
+          });
+          nextOrders.push({
+            trader_id: trader.nickname,
+            source_order_id: item.order.orderId,
+            symbol: item.order.symbol,
+            side: item.order.side,
+            position_side: item.order.positionSide,
+            quantity: item.order.quantity,
+            executed_quantity: item.order.executedQuantity,
+            price: item.order.price,
+            avg_price: item.order.avgPrice,
+            status: item.order.status,
+            updated_at_exchange: item.order.updatedAt,
+          });
+        }
+      }
+      if (cancelled) return;
+      setEvents(nextEvents);
+      setOrders(nextOrders);
+      setPositions(
+        inferPositions(
+          nextOrders.map((order) => ({
+            traderId: String(order.trader_id),
+            symbol: String(order.symbol),
+            side: order.side === "BUY" || order.side === "SELL" ? order.side : null,
+            positionSide:
+              order.position_side === "LONG" ||
+              order.position_side === "SHORT" ||
+              order.position_side === "BOTH"
+                ? order.position_side
+                : null,
+            executedQuantity:
+              typeof order.executed_quantity === "string" ? order.executed_quantity : null,
+            updatedAt: typeof order.updated_at_exchange === "number" ? order.updated_at_exchange : null,
+          })),
+        ) as unknown as Array<Record<string, unknown>>,
+      );
+      setLive(nextEvents.length > 0 || notes.some((note) => note.includes("条")) ? "binance" : "offline");
+      setSampleNote(`币安公开接口。${notes.join("；")}`);
+    }
     void load();
+    const refresh = window.setInterval(() => {
+      if (!cancelled && !sampleMode.current) void load();
+    }, 5000);
     const socket = io({ path: "/socket.io", autoConnect: true });
     socket.on("monitor_event", (event: LiveEvent) => {
       if (cancelled) return;
@@ -94,6 +176,7 @@ export function MonitorPanels({ page }: { page: Page }) {
     });
     return () => {
       cancelled = true;
+      window.clearInterval(refresh);
       socket.close();
     };
   }, [page, reloadToken, traderFilter, symbolFilter, typeFilter, since, until]);
@@ -238,10 +321,12 @@ export function MonitorPanels({ page }: { page: Page }) {
       <section className="panel">
         <p className="meta">
           {live === "connected"
-            ? "已连接本地 API。筛选会按数据库里的行返回。"
-            : live === "sample"
-              ? "正在查看样本"
-              : "本地 API 未连接"}
+            ? "已连接本地采集服务。筛选按数据库里的行返回。"
+            : live === "binance"
+              ? "正在从币安公开接口读取带单记录，每 5 秒刷新。这不是模拟数据。"
+              : live === "sample"
+                ? "正在查看 2026-12-09 的样本，不是当前币安读取。"
+                : "还没有读到币安记录。"}
         </p>
         <div className="actions">
           <button type="button" onClick={runSample}>

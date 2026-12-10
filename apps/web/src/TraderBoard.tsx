@@ -71,7 +71,7 @@ export function TraderBoard({
         <p className="lede">
           {source === "api"
             ? "清单保存在本地数据库里，采集器读取的是这份数据。"
-            : "本地 API 未连接。清单只保存在这台浏览器里，采集器不会读取。"}
+            : "填公开 Portfolio ID 后，事件页会向币安公开接口读取该交易员的带单记录。"}
         </p>
         <form className="form" onSubmit={submit}>
           <label>
