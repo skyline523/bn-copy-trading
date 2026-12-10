@@ -1,12 +1,6 @@
 import { addDecimal, compareDecimal, subtractDecimal } from "./decimal";
 
-export type PositionAction =
-  | "OPENED"
-  | "INCREASED"
-  | "REDUCED"
-  | "CLOSED"
-  | "REVERSED"
-  | "UNKNOWN";
+export type PositionAction = "OPENED" | "INCREASED" | "REDUCED" | "CLOSED" | "REVERSED" | "UNKNOWN";
 
 export interface PositionFill {
   traderId: string;
@@ -101,8 +95,15 @@ function applyFill(
     (positionSide === "SHORT" && side === "BUY") ||
     (positionSide === "BOTH" && side === "SELL");
   if (!increasing && !decreasing) return null;
+  const hedge = positionSide === "LONG" || positionSide === "SHORT";
+  if (hedge && decreasing && compareDecimal(signed, "0") <= 0) {
+    return { signed, quantity: absoluteDecimal(signed), action: "UNKNOWN" };
+  }
   const before = signed;
   const after = increasing ? addDecimal(signed, quantity) : subtractDecimal(signed, quantity);
+  if (hedge && compareDecimal(after, "0") < 0) {
+    return { signed, quantity: absoluteDecimal(signed), action: "UNKNOWN" };
+  }
   return { signed: after, quantity: absoluteDecimal(after), action: actionFor(before, after) };
 }
 

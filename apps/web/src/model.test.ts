@@ -49,6 +49,20 @@ describe("validateTraderDraft", () => {
     );
     expect(duplicate.ok).toBe(false);
   });
+
+  it("reads a portfolio id from a public lead page url", () => {
+    const result = validateTraderDraft(
+      {
+        portfolioId: "https://www.binance.com/copy-trading/lead-details/5237550357789132545",
+        nickname: "甲",
+        pollIntervalMs: "1000",
+        enabled: true,
+      },
+      [],
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.portfolioId).toBe("5237550357789132545");
+  });
 });
 
 describe("task catalog", () => {

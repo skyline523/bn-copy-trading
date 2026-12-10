@@ -37,6 +37,9 @@ describe("classifyOrder", () => {
     });
     expect(first.map((event) => event.eventType)).toEqual(["ORDER_DISCOVERED"]);
     expect(first[0]?.payload.price).toBeNull();
+    expect(first[0]?.payload.status).toBeNull();
+    expect(first.some((event) => event.eventType === "ORDER_FILLED")).toBe(false);
+    expect(first.some((event) => event.eventType === "ORDER_PARTIALLY_FILLED")).toBe(false);
     const hash = String(first[0]?.payload.payloadHash);
     expect(
       classifyOrder({
@@ -76,17 +79,44 @@ describe("schedule and metrics", () => {
       unchangedStreak: 0,
     }));
     expect(planPolls(states, 0, 3)).toEqual(["b", "c"]);
-    expect(planPolls(states.map((state) => ({ ...state, inFlight: false })), 0, 3)).toEqual([
-      "a",
-      "b",
-      "c",
-    ]);
+    expect(
+      planPolls(
+        states.map((state) => ({ ...state, inFlight: false })),
+        0,
+        3,
+      ),
+    ).toEqual(["a", "b", "c"]);
     expect(successDelay(1000, 0, 2)).toBe(2000);
     expect(successDelay(1000, 1, 4)).toBe(1000);
     expect(
       failureDelay({ intervalMs: 1000, retryCount: 1, retryAfterMs: 5000, random: () => 0 }),
     ).toBe(5000);
+    expect(
+      failureDelay({ intervalMs: 1000, retryCount: 1, retryAfterMs: null, random: () => 0 }),
+    ).toBe(2_000);
+    expect(
+      failureDelay({ intervalMs: 1000, retryCount: 2, retryAfterMs: null, random: () => 0 }),
+    ).toBe(4_000);
+    expect(
+      failureDelay({ intervalMs: 1000, retryCount: 3, retryAfterMs: null, random: () => 0 }),
+    ).toBe(8_000);
+    expect(
+      failureDelay({ intervalMs: 1000, retryCount: 8, retryAfterMs: null, random: () => 0 }),
+    ).toBe(60_000);
+    expect(
+      failureDelay({ intervalMs: 1000, retryCount: 30, retryAfterMs: null, random: () => 0 }),
+    ).toBe(60_000);
+    const jittered = failureDelay({
+      intervalMs: 1000,
+      retryCount: 1,
+      retryAfterMs: null,
+      random: () => 1,
+    });
+    expect(jittered - 2_000).toBeLessThanOrEqual(Math.floor(2_000 * 0.2));
+    expect(jittered).toBe(2_400);
     expect(percentile([10, 20, 30, 40], 50)).toBe(20);
+    expect(percentile([10, 20, 30, 40], 95)).toBe(40);
+    expect(percentile([10, 20, 30, 40], 99)).toBe(40);
     expect(observedLagMs(100, null)).toBeNull();
   });
 });
@@ -107,6 +137,88 @@ describe("positions and risk", () => {
     expect(positions[0]?.lastAction).toBe("OPENED");
     expect(positions[0]?.confidence).toBe("UNVERIFIED");
     expect(positions[0]?.label).toBe("本地推算");
+  });
+
+  it("keeps hedge and one-way books apart when the start is incomplete", () => {
+    const incomplete = inferPositions([
+      {
+        traderId: "t1",
+        symbol: "BTCUSDT",
+        side: "SELL",
+        positionSide: "LONG",
+        executedQuantity: "1",
+        updatedAt: 1,
+      },
+    ]);
+    expect(incomplete[0]?.lastAction).toBe("UNKNOWN");
+    expect(incomplete[0]?.quantity).toBe("0");
+    expect(incomplete[0]?.confidence).toBe("UNVERIFIED");
+    expect(incomplete[0]?.label).toBe("本地推算");
+
+    const reduced = inferPositions([
+      {
+        traderId: "t1",
+        symbol: "BTCUSDT",
+        side: "BUY",
+        positionSide: "LONG",
+        executedQuantity: "2",
+        updatedAt: 1,
+      },
+      {
+        traderId: "t1",
+        symbol: "BTCUSDT",
+        side: "SELL",
+        positionSide: "LONG",
+        executedQuantity: "1",
+        updatedAt: 2,
+      },
+    ]);
+    expect(reduced[0]?.lastAction).toBe("REDUCED");
+    expect(reduced[0]?.quantity).toBe("1");
+    expect(reduced[0]?.roundId).toBe("t1:BTCUSDT:LONG");
+
+    const overClosed = inferPositions([
+      {
+        traderId: "t1",
+        symbol: "BTCUSDT",
+        side: "BUY",
+        positionSide: "LONG",
+        executedQuantity: "1",
+        updatedAt: 1,
+      },
+      {
+        traderId: "t1",
+        symbol: "BTCUSDT",
+        side: "SELL",
+        positionSide: "LONG",
+        executedQuantity: "2",
+        updatedAt: 2,
+      },
+    ]);
+    expect(overClosed[0]?.lastAction).toBe("UNKNOWN");
+    expect(overClosed[0]?.quantity).toBe("1");
+
+    const reversed = inferPositions([
+      {
+        traderId: "t1",
+        symbol: "ETHUSDT",
+        side: "BUY",
+        positionSide: "BOTH",
+        executedQuantity: "1",
+        updatedAt: 1,
+      },
+      {
+        traderId: "t1",
+        symbol: "ETHUSDT",
+        side: "SELL",
+        positionSide: "BOTH",
+        executedQuantity: "1.5",
+        updatedAt: 2,
+      },
+    ]);
+    expect(reversed[0]?.lastAction).toBe("REVERSED");
+    expect(reversed[0]?.quantity).toBe("0.5");
+    expect(reversed[0]?.positionSide).toBe("BOTH");
   });
 
   it("leaves an unknown side unclassified", () => {
@@ -173,5 +285,42 @@ describe("positions and risk", () => {
         dailyLossLimit: "10",
       }).allow,
     ).toBe(false);
+    const breached = evaluateRisk({
+      killSwitch: false,
+      tradingEnabled: true,
+      traderEnabled: true,
+      symbol: "BTCUSDT",
+      whitelist: ["BTCUSDT"],
+      quantity: "0.015",
+      maxOrderQty: "1",
+      minOrderQty: "0.02",
+      quantityStep: "0.01",
+      balance: "1",
+      requiredBalance: "5",
+      leverage: 20,
+      maxLeverage: 5,
+      positionQty: "3",
+      maxPosition: "1",
+      traderPositionQty: "2",
+      maxTraderPosition: "1",
+      positionMode: "HEDGE",
+      accountPositionMode: "ONE_WAY",
+      openPositions: 0,
+      maxOpenPositions: 2,
+      dailyLoss: "0",
+      dailyLossLimit: "10",
+    });
+    expect(breached.allow).toBe(false);
+    expect(breached.reasons).toEqual(
+      expect.arrayContaining([
+        "quantity-below-min",
+        "quantity-precision",
+        "insufficient-balance",
+        "leverage-above-max",
+        "position-above-max",
+        "trader-position-above-max",
+        "position-mode",
+      ]),
+    );
   });
 });

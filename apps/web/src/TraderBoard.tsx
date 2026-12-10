@@ -1,10 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import {
-  createTrader,
-  validateTraderDraft,
-  type StoredTrader,
-  type TraderDraft,
-} from "./model";
+import { createTrader, validateTraderDraft, type StoredTrader, type TraderDraft } from "./model";
 
 const emptyDraft: TraderDraft = {
   portfolioId: "",
@@ -80,7 +75,7 @@ export function TraderBoard({
         </p>
         <form className="form" onSubmit={submit}>
           <label>
-            Portfolio ID
+            Portfolio ID 或主页链接
             <input
               value={draft.portfolioId}
               onChange={(event) => setDraft({ ...draft, portfolioId: event.target.value })}
@@ -142,6 +137,10 @@ export function TraderBoard({
                   {" · "}
                   {trader.pollIntervalMs}ms · {trader.enabled ? "启用" : "暂停"}
                 </p>
+                <p className="muted">
+                  最近成功 {formatTime(trader.lastSuccessAt)} · 最近错误 {trader.lastError ?? "无"}{" "}
+                  · 最近事件 {formatTime(trader.lastEventAt)}
+                </p>
               </div>
               <div className="actions">
                 <button
@@ -201,4 +200,9 @@ export function TraderBoard({
     }
     setPendingDelete(null);
   }
+}
+
+function formatTime(value: number | null | undefined): string {
+  if (value == null) return "还没有";
+  return new Date(value).toISOString().slice(0, 19).replace("T", " ");
 }

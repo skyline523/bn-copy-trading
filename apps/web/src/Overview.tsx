@@ -21,7 +21,9 @@ export function Overview({
   const [live, setLive] = useState<{
     running: boolean;
     latestSuccessAt: number | null;
+    latestError: { code: string; at: number } | null;
     traders: number;
+    enabledTraders: number;
     successRate: number | null;
     p50: number | null;
     p95: number | null;
@@ -40,7 +42,9 @@ export function Overview({
         const status = (await statusResponse.json()) as {
           running: boolean;
           latestSuccessAt: number | null;
+          latestError: { code: string; at: number } | null;
           traders: number;
+          enabledTraders: number;
         };
         const metrics = (await metricsResponse.json()) as {
           successRate: number | null;
@@ -67,18 +71,18 @@ export function Overview({
         <h2>现在可以做什么</h2>
         <p className="lede">
           {live
-            ? `采集器${live.running ? "运行中" : "已停止"}。最近成功 ${live.latestSuccessAt ?? "还没有"}。近一分钟成功率 ${live.successRate === null ? "还没有" : `${Math.round(live.successRate * 100)}%`}，P50 ${live.p50 ?? "空"} ms，P95 ${live.p95 ?? "空"} ms，最近事件 ${live.recentEvents}。`
+            ? `采集器${live.running ? "运行中" : "已停止"}。启用交易员 ${live.enabledTraders}。最近成功 ${live.latestSuccessAt ?? "还没有"}。最近错误 ${live.latestError?.code ?? "无"}。近一分钟成功率 ${live.successRate === null ? "还没有" : `${Math.round(live.successRate * 100)}%`}，请求耗时 P50 ${live.p50 ?? "空"} ms，P95 ${live.p95 ?? "空"} ms，最近事件 ${live.recentEvents}。`
             : "本地 API 未连接时，这里只显示任务数量。连上 API 后会显示采集状态、成功率和请求耗时。"}
         </p>
       </section>
       <section className="stats" aria-label="当前数量">
         <article className="card stat">
-          <strong>{traderCount}</strong>
-          <span>已保存交易员</span>
+          <strong>{live ? live.traders : traderCount}</strong>
+          <span>{live ? "API 交易员" : "浏览器里的交易员"}</span>
         </article>
         <article className="card stat">
-          <strong>{enabledCount}</strong>
-          <span>标记为启用</span>
+          <strong>{live ? live.enabledTraders : enabledCount}</strong>
+          <span>{live ? "API 启用交易员" : "浏览器里标记为启用"}</span>
         </article>
         <article className="card stat">
           <strong>{counts.done}</strong>
@@ -94,7 +98,7 @@ export function Overview({
           <article className="card" key={question}>
             <p className="meta">Phase 0 问题 {index + 1}</p>
             <h2>{question}</h2>
-            <p className="muted">尚未测量</p>
+            <p className="muted">60 分钟记录在仓库报告里。orderUpdateTime 的含义还没有被证明。</p>
           </article>
         ))}
       </section>
@@ -102,7 +106,7 @@ export function Overview({
         <p className="meta">下一件工程任务</p>
         <h2>{nextTitle}</h2>
         <p className="muted">
-          先用真实公开响应保存 Fixture，再写字段映射。页面上的交易员清单不会触发这次请求。
+          任务索引和采集结果是两套数据。连上 API 后，总览里的交易员数来自数据库。
         </p>
       </section>
     </div>

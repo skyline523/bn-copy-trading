@@ -254,13 +254,22 @@ label {
   color: var(--muted);
 }
 
-input[type="text"] {
+input:not([type="checkbox"]) {
   width: 100%;
   border: 1px solid var(--line);
   background: white;
   border-radius: 12px;
   padding: 10px 12px;
   color: var(--ink);
+}
+
+.task.fresh {
+  border-color: var(--accent);
+}
+
+.chart {
+  width: 100%;
+  height: 240px;
 }
 
 input:focus-visible,

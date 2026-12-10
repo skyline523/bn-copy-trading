@@ -2,7 +2,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Server } from "socket.io";
 import { requestOrderHistory } from "@copypulse/binance-copy";
 import type { createStore } from "@copypulse/database";
-import { inferPositions } from "@copypulse/domain/position";
 import { summarizeDurations } from "@copypulse/domain/metrics";
 import { runScheduler, type ScheduledTrader } from "../../collector/src/scheduler";
 
@@ -12,7 +11,10 @@ export interface ApiOptions {
   store: Store;
   now?: () => number;
   request?: typeof requestOrderHistory;
-  pollTrader?: (trader: ScheduledTrader, pageNumber: number) => Promise<{
+  pollTrader?: (
+    trader: ScheduledTrader,
+    pageNumber: number,
+  ) => Promise<{
     ok: boolean;
     retryAfterMs: number | null;
     durationMs: number;
@@ -56,9 +58,24 @@ export function createApi(options: ApiOptions) {
     }
   }
 
-  async function route(url: URL, method: string, body: unknown): Promise<{ status: number; body: unknown }> {
+  async function route(
+    url: URL,
+    method: string,
+    body: unknown,
+  ): Promise<{ status: number; body: unknown }> {
     const store = options.store;
-    if (method === "GET" && url.pathname === "/api/traders") return { status: 200, body: store.listTraders() };
+    if (method === "GET" && url.pathname === "/api/traders") {
+      const activity = store.activityByTrader();
+      return {
+        status: 200,
+        body: store.listTraders().map((trader) => ({
+          ...trader,
+          lastSuccessAt: activity[trader.id]?.lastSuccessAt ?? null,
+          lastError: activity[trader.id]?.lastError ?? null,
+          lastEventAt: activity[trader.id]?.lastEventAt ?? null,
+        })),
+      };
+    }
     if (method === "POST" && url.pathname === "/api/traders") {
       const input = asRecord(body);
       const portfolioId = portfolioFromInput(String(input.portfolioId ?? input.url ?? ""));
@@ -80,10 +97,14 @@ export function createApi(options: ApiOptions) {
       const updated = store.updateTrader(decodeURIComponent(traderMatch[1] ?? ""), {
         ...(typeof input.nickname === "string" ? { nickname: input.nickname } : {}),
         ...(typeof input.enabled === "boolean" ? { enabled: input.enabled } : {}),
-        ...(typeof input.pollIntervalMs === "number" ? { pollIntervalMs: input.pollIntervalMs } : {}),
+        ...(typeof input.pollIntervalMs === "number"
+          ? { pollIntervalMs: input.pollIntervalMs }
+          : {}),
         now: now(),
       });
-      return updated ? { status: 200, body: updated } : { status: 404, body: { error: "not-found" } };
+      return updated
+        ? { status: 200, body: updated }
+        : { status: 404, body: { error: "not-found" } };
     }
     if (traderMatch && method === "DELETE") {
       const deleted = store.deleteTrader(decodeURIComponent(traderMatch[1] ?? ""));
@@ -101,16 +122,45 @@ export function createApi(options: ApiOptions) {
         timeoutMs: 5000,
         now,
       });
-      return { status: 200, body: response };
+      if (!response.ok) {
+        return {
+          status: statusForOrderError(response.code),
+          body: {
+            error: response.code,
+            retryAfterMs: response.retryAfterMs,
+            polling: "not-started",
+          },
+        };
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          statusCode: response.statusCode,
+          durationMs: response.durationMs,
+          polling: "not-started",
+        },
+      };
     }
     if (method === "GET" && url.pathname === "/api/events") {
       return {
         status: 200,
         body: store.listEvents({
-          ...(url.searchParams.get("traderId") ? { traderId: url.searchParams.get("traderId") ?? "" } : {}),
-          ...(url.searchParams.get("eventType") ? { eventType: url.searchParams.get("eventType") ?? "" } : {}),
-          ...(url.searchParams.get("since") ? { since: Number(url.searchParams.get("since")) } : {}),
-          ...(url.searchParams.get("until") ? { until: Number(url.searchParams.get("until")) } : {}),
+          ...(url.searchParams.get("traderId")
+            ? { traderId: url.searchParams.get("traderId") ?? "" }
+            : {}),
+          ...(url.searchParams.get("symbol")
+            ? { symbol: url.searchParams.get("symbol") ?? "" }
+            : {}),
+          ...(url.searchParams.get("eventType")
+            ? { eventType: url.searchParams.get("eventType") ?? "" }
+            : {}),
+          ...(url.searchParams.get("since")
+            ? { since: Number(url.searchParams.get("since")) }
+            : {}),
+          ...(url.searchParams.get("until")
+            ? { until: Number(url.searchParams.get("until")) }
+            : {}),
           limit: Number(url.searchParams.get("limit") ?? 50),
           offset: Number(url.searchParams.get("offset") ?? 0),
         }),
@@ -119,34 +169,43 @@ export function createApi(options: ApiOptions) {
     if (method === "GET" && url.pathname === "/api/orders") {
       return {
         status: 200,
-        body: store.listOrders({
-          ...(url.searchParams.get("since") ? { since: Number(url.searchParams.get("since")) } : {}),
-          ...(url.searchParams.get("until") ? { until: Number(url.searchParams.get("until")) } : {}),
-          limit: Number(url.searchParams.get("limit") ?? 50),
-          offset: Number(url.searchParams.get("offset") ?? 0),
-        }),
+        body: store.listOrders(orderFilter(url)),
       };
     }
     if (method === "GET" && url.pathname === "/api/positions") {
-      const fills = store.listFills().map((row) => {
-        const record = row as Record<string, unknown>;
-        const side = asSide(record.side);
-        const positionSide = asPositionSide(record.position_side);
-        return {
-          traderId: String(record.trader_id),
-          symbol: String(record.symbol),
-          side,
-          positionSide,
-          executedQuantity: record.executed_quantity === null ? null : String(record.executed_quantity),
-          updatedAt: record.updated_at_exchange === null ? null : Number(record.updated_at_exchange),
-        };
-      });
-      return { status: 200, body: inferPositions(fills) };
+      return { status: 200, body: store.inferredPositions() };
+    }
+    if (method === "GET" && url.pathname === "/api/positions/diffs") {
+      return { status: 200, body: store.listPositionDiffs() };
+    }
+    if (method === "POST" && url.pathname === "/api/positions/compare") {
+      const input = asRecord(body);
+      if (!Array.isArray(input.reported)) return { status: 400, body: { error: "reported" } };
+      const reported = [];
+      for (const row of input.reported) {
+        const record = asRecord(row);
+        if (typeof record.quantity !== "string")
+          return { status: 400, body: { error: "quantity-must-be-decimal-string" } };
+        reported.push({
+          traderId: String(record.traderId ?? ""),
+          symbol: String(record.symbol ?? ""),
+          positionSide: String(record.positionSide ?? ""),
+          quantity: record.quantity,
+        });
+      }
+      return { status: 200, body: store.recordPositionDiffs(reported, now()) };
     }
     if (method === "GET" && url.pathname === "/api/collector/status") {
+      const traders = store.listTraders();
       return {
         status: 200,
-        body: { running, latestSuccessAt: store.latestSuccess(), traders: store.listTraders().length },
+        body: {
+          running,
+          latestSuccessAt: store.latestSuccess(),
+          latestError: store.latestError(),
+          traders: traders.length,
+          enabledTraders: traders.filter((trader) => trader.enabled).length,
+        },
       };
     }
     if (method === "GET" && url.pathname === "/api/collector/metrics") {
@@ -162,6 +221,7 @@ export function createApi(options: ApiOptions) {
           p50: summary.p50,
           p95: summary.p95,
           p99: summary.p99,
+          errorRate: metrics.errorRate,
         },
       };
     }
@@ -172,7 +232,10 @@ export function createApi(options: ApiOptions) {
       running = true;
       if (options.pollTrader) {
         void runScheduler({
-          traders: store.listTraders().filter((trader) => trader.enabled).map(toScheduled),
+          traders: store
+            .listTraders()
+            .filter((trader) => trader.enabled)
+            .map(toScheduled),
           maxConcurrency: 3,
           once: false,
           now,
@@ -208,7 +271,8 @@ export function createApi(options: ApiOptions) {
           symbolWhitelist: Array.isArray(input.symbolWhitelist)
             ? input.symbolWhitelist.map(String)
             : current.symbolWhitelist,
-          maxOrderQty: typeof input.maxOrderQty === "string" ? input.maxOrderQty : current.maxOrderQty,
+          maxOrderQty:
+            typeof input.maxOrderQty === "string" ? input.maxOrderQty : current.maxOrderQty,
           enabledTraderIds: Array.isArray(input.enabledTraderIds)
             ? input.enabledTraderIds.map(String)
             : current.enabledTraderIds,
@@ -220,23 +284,10 @@ export function createApi(options: ApiOptions) {
       return { status: 200, body: store.listCopyOrders() };
     }
     if (method === "GET" && url.pathname === "/api/orders.csv") {
-      const rows = store.listOrders({ limit: 1000, offset: 0 }) as Array<Record<string, unknown>>;
-      const header = "traderId,symbol,side,positionSide,quantity,executedQuantity,price,status";
-      const lines = rows.map((row) =>
-        [
-          row.trader_id,
-          row.symbol,
-          row.side,
-          row.position_side,
-          row.quantity,
-          row.executed_quantity,
-          row.price,
-          row.status,
-        ]
-          .map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`)
-          .join(","),
-      );
-      return { status: 200, body: { csv: [header, ...lines].join("\n") } };
+      const rows = store.listOrders({ ...orderFilter(url), limit: 1000, offset: 0 }) as Array<
+        Record<string, unknown>
+      >;
+      return { status: 200, body: { csv: ordersCsv(rows) } };
     }
     return { status: 404, body: { error: "not-found" } };
   }
@@ -286,21 +337,65 @@ function eventKey(event: {
   orderId: string | null;
   payload: Record<string, unknown>;
 }): string {
-  return String(event.payload.dedupeKey ?? `${event.eventType}:${event.orderId ?? ""}:${event.detectedAt}`);
+  return String(
+    event.payload.dedupeKey ?? `${event.eventType}:${event.orderId ?? ""}:${event.detectedAt}`,
+  );
 }
 
-function toScheduled(trader: { id: string; portfolioId: string; nickname: string; enabled: boolean; pollIntervalMs: number }): ScheduledTrader {
+function toScheduled(trader: {
+  id: string;
+  portfolioId: string;
+  nickname: string;
+  enabled: boolean;
+  pollIntervalMs: number;
+}): ScheduledTrader {
   return trader;
 }
 
-function asSide(value: unknown): "BUY" | "SELL" | null {
-  if (value === "BUY" || value === "SELL") return value;
-  return null;
+function orderFilter(url: URL): {
+  traderId?: string;
+  symbol?: string;
+  since?: number;
+  until?: number;
+  limit: number;
+  offset: number;
+} {
+  return {
+    ...(url.searchParams.get("traderId")
+      ? { traderId: url.searchParams.get("traderId") ?? "" }
+      : {}),
+    ...(url.searchParams.get("symbol") ? { symbol: url.searchParams.get("symbol") ?? "" } : {}),
+    ...(url.searchParams.get("since") ? { since: Number(url.searchParams.get("since")) } : {}),
+    ...(url.searchParams.get("until") ? { until: Number(url.searchParams.get("until")) } : {}),
+    limit: Number(url.searchParams.get("limit") ?? 50),
+    offset: Number(url.searchParams.get("offset") ?? 0),
+  };
 }
 
-function asPositionSide(value: unknown): "LONG" | "SHORT" | "BOTH" | null {
-  if (value === "LONG" || value === "SHORT" || value === "BOTH") return value;
-  return null;
+function ordersCsv(rows: Array<Record<string, unknown>>): string {
+  const header = "traderId,symbol,side,positionSide,quantity,executedQuantity,price,status";
+  const lines = rows.map((row) =>
+    [
+      row.trader_id,
+      row.symbol,
+      row.side,
+      row.position_side,
+      row.quantity,
+      row.executed_quantity,
+      row.price,
+      row.status,
+    ]
+      .map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`)
+      .join(","),
+  );
+  return [header, ...lines].join("\n");
+}
+
+function statusForOrderError(code: string): number {
+  if (code === "TIMEOUT") return 504;
+  if (code === "RATE_LIMITED") return 429;
+  if (code === "INVALID_JSON" || code === "EMPTY_RESPONSE") return 422;
+  return 502;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

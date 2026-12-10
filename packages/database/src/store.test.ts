@@ -172,4 +172,181 @@ describe("store", () => {
     });
     expect(third.events).toEqual([]);
   });
+
+  it("drops raw snapshots after seven days and keeps the order after reopening the file", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "copypulse-restart-")), "test.db");
+    const database = openDatabase(path);
+    migrate(database);
+    const store = createStore(database);
+    const trader = store.upsertTrader({
+      portfolioId: "restart",
+      nickname: "重启",
+      enabled: true,
+      pollIntervalMs: 1000,
+      now: 1,
+    });
+    const parsed = parseOrderHistory(fixture, trader.id);
+    const cycle = {
+      traderId: trader.id,
+      requestedAt: 1,
+      receivedAt: 2,
+      detectedAt: 3,
+      statusCode: 200,
+      durationMs: 1,
+      bodyText: fixture,
+      orders: parsed.orders.map((item) => ({ order: item.order, confidence: item.confidence })),
+      alerts: [],
+      errorCode: null,
+      recordCount: parsed.orders.length,
+      latestExchangeTime: parsed.orders[0]?.order.updatedAt ?? null,
+    };
+    expect(store.applyCycle(cycle).events.length).toBeGreaterThan(0);
+    const later = 3 + 8 * 24 * 60 * 60 * 1000;
+    expect(
+      store.applyCycle({ ...cycle, requestedAt: later, receivedAt: later, detectedAt: later })
+        .events,
+    ).toEqual([]);
+    const remaining = database.prepare("SELECT COUNT(*) AS count FROM raw_snapshots").get() as {
+      count: number;
+    };
+    expect(remaining.count).toBe(1);
+    database.close();
+
+    const reopened = openDatabase(path);
+    const restored = createStore(reopened);
+    expect(
+      restored.applyCycle({
+        ...cycle,
+        requestedAt: later + 1,
+        receivedAt: later + 1,
+        detectedAt: later + 2,
+      }).events,
+    ).toEqual([]);
+    expect(restored.listOrders({ limit: 20, offset: 0 }).length).toBeGreaterThan(0);
+    reopened.close();
+  });
+
+  it("filters events by symbol and keeps a position difference", () => {
+    const store = tempStore();
+    const trader = store.upsertTrader({
+      portfolioId: "p-filter",
+      nickname: "筛选",
+      enabled: true,
+      pollIntervalMs: 1000,
+      now: 1,
+    });
+    const parsed = parseOrderHistory(fixture, trader.id);
+    store.applyCycle({
+      traderId: trader.id,
+      requestedAt: 1,
+      receivedAt: 2,
+      detectedAt: 3,
+      statusCode: 200,
+      durationMs: 4,
+      bodyText: fixture,
+      orders: parsed.orders.map((item) => ({ order: item.order, confidence: item.confidence })),
+      alerts: [],
+      errorCode: null,
+      recordCount: parsed.orders.length,
+      latestExchangeTime: parsed.orders[0]?.order.updatedAt ?? null,
+    });
+    expect(store.listEvents({ symbol: "BTC", limit: 20, offset: 0 }).length).toBeGreaterThan(0);
+    expect(store.listEvents({ symbol: "ETHUSDT", limit: 20, offset: 0 })).toEqual([]);
+    const btcOrders = store.listOrders({ symbol: "BTCUSDT", limit: 20, offset: 0 });
+    expect(btcOrders.length).toBeGreaterThan(0);
+    expect(btcOrders.every((row) => String((row as { symbol: string }).symbol) === "BTCUSDT")).toBe(
+      true,
+    );
+    const diffs = store.recordPositionDiffs(
+      [{ traderId: trader.id, symbol: "BTCUSDT", positionSide: "SHORT", quantity: "9" }],
+      10,
+    );
+    expect(diffs[0]?.reported).toBe("9");
+    expect(diffs[0]?.inferred).not.toBe("9");
+    expect(store.listPositionDiffs()).toHaveLength(diffs.length);
+    const activity = store.activityByTrader()[trader.id];
+    expect(activity?.lastSuccessAt).toBe(2);
+    expect(activity?.lastEventAt).toBe(3);
+    expect(activity?.lastError).toBeNull();
+    expect(store.metrics(0).errorRate).toBe(0);
+  });
+
+  it("rejects a copy when the kill switch or position limit is hit and ignores the replay", () => {
+    const store = tempStore();
+    const trader = store.upsertTrader({
+      portfolioId: "p-risk",
+      nickname: "风控",
+      enabled: true,
+      pollIntervalMs: 1000,
+      now: 1,
+    });
+    store.saveCopySettings({
+      killSwitch: true,
+      tradingEnabled: true,
+      mode: "simulation",
+      symbolWhitelist: ["BTCUSDT"],
+      maxPosition: "1",
+      maxLeverage: 2,
+      maxOrderQty: "10",
+      dailyLossLimit: "10",
+      maxOpenPositions: 5,
+      enabledTraderIds: [trader.id],
+      updatedAt: 1,
+    });
+    const parsed = parseOrderHistory(fixture, trader.id);
+    const firstOrder = parsed.orders[0];
+    if (!firstOrder) throw new Error("fixture has no order");
+    const cycle = {
+      traderId: trader.id,
+      requestedAt: 1,
+      receivedAt: 2,
+      detectedAt: 3,
+      statusCode: 200,
+      durationMs: 1,
+      bodyText: fixture,
+      orders: [{ order: firstOrder.order, confidence: firstOrder.confidence }],
+      alerts: [],
+      errorCode: null,
+      recordCount: 1,
+      latestExchangeTime: firstOrder.order.updatedAt,
+    };
+    store.applyCycle(cycle);
+    const stopped = store.listCopyOrders();
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]?.status).toBe("REJECTED");
+    expect(stopped[0]?.decisionJson).toContain("kill-switch");
+    store.applyCycle({ ...cycle, detectedAt: 4 });
+    expect(store.listCopyOrders()).toHaveLength(1);
+
+    store.saveCopySettings({
+      killSwitch: false,
+      tradingEnabled: true,
+      mode: "simulation",
+      symbolWhitelist: ["BTCUSDT"],
+      maxPosition: "1",
+      maxLeverage: 2,
+      maxOrderQty: "10",
+      dailyLossLimit: "10",
+      maxOpenPositions: 5,
+      enabledTraderIds: [trader.id],
+      updatedAt: 5,
+    });
+    store.applyCycle({
+      ...cycle,
+      detectedAt: 6,
+      orders: [
+        {
+          order: {
+            ...firstOrder.order,
+            executedQuantity: "5",
+            updatedAt: (firstOrder.order.updatedAt ?? 0) + 1,
+          },
+          confidence: "fallback",
+        },
+      ],
+    });
+    const limited = store.listCopyOrders().find((copy) => copy.quantity === "5");
+    expect(limited?.status).toBe("REJECTED");
+    expect(limited?.decisionJson).toContain("position-above-max");
+  });
 });

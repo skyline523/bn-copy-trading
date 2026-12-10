@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { MonitorEvent, PublicTraderOrder } from "@copypulse/contracts";
 import { classifyOrder } from "@copypulse/domain/classify";
 import { hashRawPayload } from "@copypulse/domain";
+import { comparePositionSnapshots, inferPositions } from "@copypulse/domain/position";
 import { evaluateRisk } from "@copypulse/domain/risk";
 import { buildParserSchemaChangedEvent } from "@copypulse/binance-copy";
 
@@ -102,13 +103,7 @@ export function createStore(database: DatabaseSync) {
           .prepare(
             "UPDATE traders SET nickname = ?, enabled = ?, poll_interval_ms = ?, updated_at = ? WHERE id = ?",
           )
-          .run(
-            input.nickname,
-            input.enabled ? 1 : 0,
-            input.pollIntervalMs,
-            input.now,
-            id,
-          );
+          .run(input.nickname, input.enabled ? 1 : 0, input.pollIntervalMs, input.now, id);
       } else {
         database
           .prepare(
@@ -198,9 +193,10 @@ export function createStore(database: DatabaseSync) {
             null,
             input.detectedAt,
           );
+        const kept: MonitorEvent[] = [];
         for (const event of events) {
           const dedupeKey = String(event.payload.dedupeKey);
-          database
+          const inserted = database
             .prepare(
               `INSERT OR IGNORE INTO monitor_events (
                 id, trader_id, order_id, event_type, event_time_exchange, detected_at, payload_json, dedupe_key
@@ -216,6 +212,8 @@ export function createStore(database: DatabaseSync) {
               JSON.stringify(event.payload),
               dedupeKey,
             );
+          if (Number(inserted.changes) === 0) continue;
+          kept.push(event);
           maybeCopy(database, event, input.detectedAt);
         }
         database
@@ -223,7 +221,7 @@ export function createStore(database: DatabaseSync) {
           .run(input.detectedAt - RETENTION_MS);
         if (input.failBeforeCommit) throw new Error("forced rollback");
         database.exec("COMMIT");
-        return { events };
+        return { events: kept };
       } catch (error) {
         database.exec("ROLLBACK");
         throw error;
@@ -231,12 +229,14 @@ export function createStore(database: DatabaseSync) {
     },
     listEvents(filter: {
       traderId?: string;
+      symbol?: string;
       eventType?: string;
       since?: number;
       until?: number;
       limit: number;
       offset: number;
     }): MonitorEvent[] {
+      const symbol = likeSymbol(filter.symbol);
       return database
         .prepare(
           `SELECT trader_id, order_id, event_type, event_time_exchange, detected_at, payload_json
@@ -245,6 +245,7 @@ export function createStore(database: DatabaseSync) {
              AND (? IS NULL OR event_type = ?)
              AND (? IS NULL OR detected_at >= ?)
              AND (? IS NULL OR detected_at <= ?)
+             AND (? IS NULL OR UPPER(json_extract(payload_json, '$.symbol')) LIKE ?)
            ORDER BY detected_at DESC
            LIMIT ? OFFSET ?`,
         )
@@ -257,6 +258,8 @@ export function createStore(database: DatabaseSync) {
           filter.since ?? null,
           filter.until ?? null,
           filter.until ?? null,
+          symbol,
+          symbol,
           filter.limit,
           filter.offset,
         )
@@ -273,7 +276,15 @@ export function createStore(database: DatabaseSync) {
           };
         });
     },
-    listOrders(filter: { since?: number; until?: number; limit: number; offset: number }) {
+    listOrders(filter: {
+      traderId?: string;
+      symbol?: string;
+      since?: number;
+      until?: number;
+      limit: number;
+      offset: number;
+    }) {
+      const symbol = likeSymbol(filter.symbol);
       return database
         .prepare(
           `SELECT trader_id, source_order_id, symbol, side, position_side, status, quantity,
@@ -281,6 +292,8 @@ export function createStore(database: DatabaseSync) {
            FROM orders
            WHERE (? IS NULL OR updated_at_exchange >= ?)
              AND (? IS NULL OR updated_at_exchange <= ?)
+             AND (? IS NULL OR trader_id = ?)
+             AND (? IS NULL OR UPPER(symbol) LIKE ?)
            ORDER BY updated_at_exchange DESC
            LIMIT ? OFFSET ?`,
         )
@@ -289,6 +302,10 @@ export function createStore(database: DatabaseSync) {
           filter.since ?? null,
           filter.until ?? null,
           filter.until ?? null,
+          filter.traderId ?? null,
+          filter.traderId ?? null,
+          symbol,
+          symbol,
           filter.limit,
           filter.offset,
         );
@@ -316,6 +333,7 @@ export function createStore(database: DatabaseSync) {
         samples: rows.length,
         errors,
         successRate: rows.length === 0 ? null : (rows.length - errors) / rows.length,
+        errorRate: rows.length === 0 ? null : errors / rows.length,
         durations,
         recentEvents: Number(
           (
@@ -334,14 +352,106 @@ export function createStore(database: DatabaseSync) {
         .get() as { value: number | null };
       return row.value;
     },
+    latestError(): { code: string; at: number } | null {
+      const row = database
+        .prepare(
+          `SELECT error_type, created_at FROM collector_metrics
+           WHERE error_type IS NOT NULL ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get() as { error_type: string; created_at: number } | undefined;
+      return row ? { code: String(row.error_type), at: Number(row.created_at) } : null;
+    },
+    activityByTrader(): Record<
+      string,
+      { lastSuccessAt: number | null; lastError: string | null; lastEventAt: number | null }
+    > {
+      const success = database
+        .prepare(
+          `SELECT trader_id, MAX(response_received_at) AS value
+           FROM collector_metrics WHERE error_type IS NULL GROUP BY trader_id`,
+        )
+        .all() as Array<{ trader_id: string; value: number | null }>;
+      const errors = database
+        .prepare(
+          `SELECT trader_id, error_type FROM collector_metrics
+           WHERE error_type IS NOT NULL ORDER BY created_at DESC`,
+        )
+        .all() as Array<{ trader_id: string; error_type: string }>;
+      const events = database
+        .prepare(
+          `SELECT trader_id, MAX(detected_at) AS value FROM monitor_events GROUP BY trader_id`,
+        )
+        .all() as Array<{ trader_id: string; value: number }>;
+      const activity: Record<
+        string,
+        { lastSuccessAt: number | null; lastError: string | null; lastEventAt: number | null }
+      > = {};
+      const ensure = (id: string) => {
+        activity[id] ??= { lastSuccessAt: null, lastError: null, lastEventAt: null };
+        return activity[id]!;
+      };
+      for (const row of success) ensure(String(row.trader_id)).lastSuccessAt = row.value;
+      for (const row of errors) {
+        const slot = ensure(String(row.trader_id));
+        if (slot.lastError === null) slot.lastError = String(row.error_type);
+      }
+      for (const row of events) ensure(String(row.trader_id)).lastEventAt = Number(row.value);
+      return activity;
+    },
+    inferredPositions() {
+      return inferPositions(
+        (this.listFills() as Array<Record<string, unknown>>).map((record) => ({
+          traderId: String(record.trader_id),
+          symbol: String(record.symbol),
+          side: record.side === "BUY" || record.side === "SELL" ? record.side : null,
+          positionSide:
+            record.position_side === "LONG" ||
+            record.position_side === "SHORT" ||
+            record.position_side === "BOTH"
+              ? record.position_side
+              : null,
+          executedQuantity:
+            record.executed_quantity === null ? null : String(record.executed_quantity),
+          updatedAt:
+            record.updated_at_exchange === null ? null : Number(record.updated_at_exchange),
+        })),
+      );
+    },
+    recordPositionDiffs(
+      reported: Array<{ traderId: string; symbol: string; positionSide: string; quantity: string }>,
+      now: number,
+    ) {
+      const differences = comparePositionSnapshots(this.inferredPositions(), reported);
+      const insert = database.prepare(
+        `INSERT INTO position_diffs (id, diff_key, inferred, reported, created_at) VALUES (?, ?, ?, ?, ?)`,
+      );
+      for (const diff of differences) {
+        insert.run(randomUUID(), diff.key, diff.inferred, diff.reported, now);
+      }
+      return differences;
+    },
+    listPositionDiffs() {
+      return (
+        database
+          .prepare(
+            `SELECT diff_key, inferred, reported, created_at FROM position_diffs ORDER BY created_at DESC`,
+          )
+          .all() as Array<Record<string, unknown>>
+      ).map((row) => ({
+        key: String(row.diff_key),
+        inferred: String(row.inferred),
+        reported: String(row.reported),
+        createdAt: Number(row.created_at),
+      }));
+    },
     getCopySettings(): CopySettings {
       const row = database.prepare("SELECT * FROM copy_settings WHERE id = 'default'").get() as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       const enabled = database
         .prepare("SELECT trader_id FROM copy_traders WHERE enabled = 1")
         .all() as Array<{ trader_id: string }>;
-      if (!row) return { ...defaultSettings(), enabledTraderIds: enabled.map((item) => item.trader_id) };
+      if (!row)
+        return { ...defaultSettings(), enabledTraderIds: enabled.map((item) => item.trader_id) };
       return {
         killSwitch: Number(row.kill_switch) === 1,
         tradingEnabled: Number(row.trading_enabled) === 1,
@@ -414,9 +524,9 @@ export function createStore(database: DatabaseSync) {
       }));
     },
     acquireLock(owner: string, now: number): boolean {
-      const existing = database.prepare("SELECT owner FROM collector_lock WHERE id = 'singleton'").get() as
-        | { owner: string }
-        | undefined;
+      const existing = database
+        .prepare("SELECT owner FROM collector_lock WHERE id = 'singleton'")
+        .get() as { owner: string } | undefined;
       if (existing && existing.owner !== owner) return false;
       database
         .prepare(
@@ -427,7 +537,9 @@ export function createStore(database: DatabaseSync) {
       return true;
     },
     releaseLock(owner: string): void {
-      database.prepare("DELETE FROM collector_lock WHERE id = 'singleton' AND owner = ?").run(owner);
+      database
+        .prepare("DELETE FROM collector_lock WHERE id = 'singleton' AND owner = ?")
+        .run(owner);
     },
   };
 }
@@ -518,8 +630,7 @@ function collectEvents(database: DatabaseSync, input: CycleInput): MonitorEvent[
 function maybeCopy(database: DatabaseSync, event: MonitorEvent, now: number): void {
   if (event.eventType !== "ORDER_DISCOVERED" && event.eventType !== "ORDER_UPDATED") return;
   const settingsRow = database.prepare("SELECT * FROM copy_settings WHERE id = 'default'").get() as
-    | Record<string, unknown>
-    | undefined;
+    Record<string, unknown> | undefined;
   const traderEnabled = database
     .prepare("SELECT enabled FROM copy_traders WHERE trader_id = ?")
     .get(event.traderId) as { enabled: number } | undefined;
@@ -544,6 +655,12 @@ function maybeCopy(database: DatabaseSync, event: MonitorEvent, now: number): vo
     maxOpenPositions: settingsRow ? Number(settingsRow.max_open_positions) : 1,
     dailyLoss: "0",
     dailyLossLimit: settingsRow ? String(settingsRow.daily_loss_limit) : "10",
+    leverage: typeof event.payload.leverage === "number" ? event.payload.leverage : null,
+    maxLeverage: settingsRow ? Number(settingsRow.max_leverage) : 1,
+    positionQty: quantity,
+    maxPosition: settingsRow ? String(settingsRow.max_position) : "1",
+    traderPositionQty: quantity,
+    maxTraderPosition: settingsRow ? String(settingsRow.max_position) : "1",
   });
   if (!settingsRow || Number(settingsRow.trading_enabled) !== 1) return;
   const signalKey = String(event.payload.dedupeKey);
@@ -575,6 +692,11 @@ function maybeCopy(database: DatabaseSync, event: MonitorEvent, now: number): vo
       }),
       now,
     );
+}
+
+function likeSymbol(symbol: string | undefined): string | null {
+  const trimmed = symbol?.trim();
+  return trimmed ? `%${trimmed.toUpperCase()}%` : null;
 }
 
 function mapTrader(row: unknown): TraderRow {

@@ -1,12 +1,12 @@
 # CopyPulse
 
-Binance Futures 公域带单监控。当前阶段是 Phase 0：先把公开订单采集、延迟和事件去重跑通，再做页面，最后才考虑跟单。
+Binance Futures 公域带单监控。采集、本地 API 和页面已经能一起用。跟单默认是模拟，不会向主网下单。
 
-产品需求在 [docs/PRD.md](docs/PRD.md)。可执行任务和验收清单在 [task.md](task.md)。
+产品需求在 [docs/PRD.md](docs/PRD.md)。可执行任务和验收清单在 [task.md](task.md)。60 分钟实测记录在 [docs/phase0-60min.md](docs/phase0-60min.md)。
 
 ## 云端操作台
 
-打开 https://copy-pulse.apps.grok.bot 查看任务，并在浏览器里维护公开交易员。清单保存在当前浏览器。采集器还不会向 Binance 发请求。
+打开 https://copy-pulse.apps.grok.bot 查看任务。页面连上本地 API 时读写数据库里的交易员、事件和订单；API 不在时，可以用 2026-12-09 的公开样本演练。浏览器不请求 Binance。
 
 ## 环境
 
@@ -28,30 +28,31 @@ cp traders.example.json traders.json
 pnpm --filter @copypulse/collector check -- --config ./traders.json
 pnpm --filter @copypulse/collector dev -- --config ./traders.json
 pnpm --filter @copypulse/api dev
+pnpm dev:stack
 ```
 
-`check` 只校验配置。`dev` 目前也只校验配置并退出：持续轮询是任务 P0-3，这一步还没有向 Binance 发请求。
+`check` 只校验配置，不发网络请求。`dev` 和 `once` 会轮询公开 `order-history`。`pnpm dev:stack` 同时启动 API 和页面；本机有 `traders.json` 时也会启动采集器。
 
-本地开发时启动同一套页面：
+本地页面：
 
 ```bash
 pnpm --filter @copypulse/web dev
 ```
 
-开发服务器默认是 `http://127.0.0.1:5173`。它只浏览任务清单，并把公开 Portfolio ID 记在当前浏览器。它不读取 `traders.json`，也不向 Binance 发请求。Phase 1 的事件流、订单和采集健康页还没做。
+开发服务器默认是 `http://127.0.0.1:5173`。它把 `/api` 和 `/socket.io` 代理到 `http://127.0.0.1:8787`。
 
 ## 目录
 
 ```text
-apps/collector     Phase 0 CLI。check / dev / once 只校验配置
-apps/api           Phase 1 API，占位
-apps/web           本地任务操作台。Phase 1 监控页尚未开始
+apps/collector     调度、公开轮询、终端事件
+apps/api           本地 HTTP API 和 Socket.IO，不是 NestJS
+apps/web           监控页面。可单独 npm install && npm run build
 packages/contracts 订单、事件、交易员配置的 Zod 模型
 packages/config    环境变量
 packages/logger    Pino，日志里会抹掉密钥和 Cookie
-packages/domain    订单键、版本摘要、事件去重键
+packages/domain    订单键、分类、持仓推算和风控
 packages/binance-copy  公开 order-history 请求、错误分类和字段映射
-packages/database  Drizzle 表结构，并用 node:sqlite 做初始迁移
+packages/database  SQLite 迁移、订单、事件和模拟跟单记录
 ```
 
 ## 边界

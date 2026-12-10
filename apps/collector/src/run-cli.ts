@@ -127,8 +127,8 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
     maxConcurrency: env.COLLECTOR_MAX_CONCURRENCY,
     timeoutMs: env.COLLECTOR_REQUEST_TIMEOUT_MS,
     adapter: ADAPTER_PHASE,
-    network: "not-called",
-    polling: command === "check" ? "not-started" : "not-implemented",
+    network: command === "check" ? "not-called" : "pending",
+    polling: command === "check" ? "not-started" : command,
     perTraderIntervalApplied: false,
     aggressivePoll: env.COLLECTOR_POLL_INTERVAL_MS < 1000,
     configPath,
@@ -140,31 +140,31 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
   }
 
   if (!json) {
-  io.log(
-    stamp(
-      io.now(),
-      "INFO",
-      `command=${summary.command} traders=${summary.traders} enabled=${summary.enabled} poll=${summary.pollIntervalMs} concurrency=${summary.maxConcurrency} adapter=${summary.adapter} network=${summary.network}`,
-    ),
-  );
-  if (summary.aggressivePoll) {
-    io.log(
-      stamp(
-        io.now(),
-        "WARN",
-        "poll interval is below 1000ms. Confirm the public endpoint limit before keeping it.",
-      ),
-    );
-  }
-  if (perTraderInterval) {
     io.log(
       stamp(
         io.now(),
         "INFO",
-        "per-trader pollIntervalMs is stored and will be applied by the P0-3 scheduler.",
+        `command=${summary.command} traders=${summary.traders} enabled=${summary.enabled} poll=${summary.pollIntervalMs} concurrency=${summary.maxConcurrency} adapter=${summary.adapter} network=${summary.network}`,
       ),
     );
-  }
+    if (summary.aggressivePoll) {
+      io.log(
+        stamp(
+          io.now(),
+          "WARN",
+          "poll interval is below 1000ms. Confirm the public endpoint limit before keeping it.",
+        ),
+      );
+    }
+    if (perTraderInterval) {
+      io.log(
+        stamp(
+          io.now(),
+          "INFO",
+          "per-trader pollIntervalMs overrides the shared poll interval for that trader.",
+        ),
+      );
+    }
   }
   if (command === "check") return 0;
 
@@ -176,6 +176,7 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
     process.on("SIGINT", onStop);
     process.on("SIGTERM", onStop);
   }
+  let closeLive: (() => void) | undefined;
   try {
     const scheduled = traders.traders
       .filter((trader) => trader.enabled)
@@ -186,7 +187,10 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
         enabled: true,
         pollIntervalMs: trader.pollIntervalMs ?? env.COLLECTOR_POLL_INTERVAL_MS,
       }));
-    const pollTrader = io.pollTrader ?? (await livePoller(io, env, traders.traders));
+    const live = io.pollTrader ? undefined : await livePoller(io, env, traders.traders);
+    closeLive = live?.close;
+    const pollTrader = io.pollTrader ?? live?.poll;
+    if (!pollTrader) throw new Error("Collector has no poller.");
     const result = await runScheduler({
       traders: scheduled,
       maxConcurrency: env.COLLECTOR_MAX_CONCURRENCY,
@@ -208,12 +212,17 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
       polling: command,
       polls: result.polls,
     };
-    io.log(json ? JSON.stringify(summaryLine) : formatMonitorLine(io.now(), "INFO", `polls=${result.polls}`));
+    io.log(
+      json
+        ? JSON.stringify(summaryLine)
+        : formatMonitorLine(io.now(), "INFO", `polls=${result.polls}`),
+    );
     return 0;
   } catch (error) {
     io.error(formatError(error));
     return 1;
   } finally {
+    closeLive?.();
     if (io.bindSignals) {
       process.off("SIGINT", onStop);
       process.off("SIGTERM", onStop);
@@ -225,7 +234,10 @@ async function livePoller(
   io: CliIo,
   env: AppEnv,
   configured: TradersFile["traders"],
-): Promise<(trader: ScheduledTrader, pageNumber: number) => Promise<PollOutcome>> {
+): Promise<{
+  poll: (trader: ScheduledTrader, pageNumber: number) => Promise<PollOutcome>;
+  close: () => void;
+}> {
   const databasePath = resolve(io.cwd, env.DATABASE_URL.replace(/^file:/, ""));
   mkdirSync(dirname(databasePath), { recursive: true });
   const database = openDatabase(databasePath);
@@ -233,108 +245,124 @@ async function livePoller(
   const store = createStore(database);
   const owner = `collector-${process.pid}`;
   if (!store.acquireLock(owner, io.now().getTime())) {
+    database.close();
     throw new Error("Another collector already holds the lock.");
   }
-  const ids = new Map<string, string>();
-  let clockSkewLogged = false;
-  for (const trader of configured) {
-    const row = store.upsertTrader({
-      portfolioId: trader.portfolioId,
-      nickname: trader.nickname,
-      enabled: trader.enabled,
-      pollIntervalMs: trader.pollIntervalMs ?? env.COLLECTOR_POLL_INTERVAL_MS,
-      now: io.now().getTime(),
-    });
-    ids.set(trader.portfolioId, row.id);
-  }
-  return async (trader, pageNumber) => {
-    const started = io.now().getTime();
-    const response = await requestOrderHistory({
-      baseUrl: env.BINANCE_BASE_URL,
-      portfolioId: trader.portfolioId,
-      pageNumber,
-      pageSize: 20,
-      timeoutMs: env.COLLECTOR_REQUEST_TIMEOUT_MS,
-      now: () => io.now().getTime(),
-    });
-    const received = io.now().getTime();
-    const traderId = ids.get(trader.portfolioId) ?? trader.id;
-    if (!response.ok) {
-      return {
-        ok: false,
-        retryAfterMs: response.retryAfterMs,
-        durationMs: response.durationMs ?? received - started,
-        processingMs: 0,
-        records: 0,
-        newEvents: 0,
-        statusCode: response.statusCode,
-        latestExchangeTime: null,
-        lines: [
-          formatMonitorLine(
-            io.now(),
-            "WARN",
-            `trader=${trader.nickname} code=${response.code} retryIn=${response.retryAfterMs ?? 0}ms`,
-          ),
-        ],
-      };
+  try {
+    const ids = new Map<string, string>();
+    let clockSkewLogged = false;
+    for (const trader of configured) {
+      const row = store.upsertTrader({
+        portfolioId: trader.portfolioId,
+        nickname: trader.nickname,
+        enabled: trader.enabled,
+        pollIntervalMs: trader.pollIntervalMs ?? env.COLLECTOR_POLL_INTERVAL_MS,
+        now: io.now().getTime(),
+      });
+      ids.set(trader.portfolioId, row.id);
     }
-    const parsed = parseOrderHistory(response.bodyText, traderId);
-    const detectedAt = io.now().getTime();
-    const applied = store.applyCycle({
-      traderId,
-      requestedAt: response.requestStartedAt,
-      receivedAt: response.responseReceivedAt,
-      detectedAt,
-      statusCode: response.statusCode,
-      durationMs: response.durationMs,
-      bodyText: response.bodyText,
-      orders: parsed.orders.map((item) => ({ order: item.order, confidence: item.confidence })),
-      alerts: parsed.alerts,
-      errorCode: parsed.upstream?.success === false ? parsed.upstream.code : null,
-      recordCount: parsed.orders.length,
-      latestExchangeTime: parsed.orders.reduce<number | null>(
-        (latest, item) => Math.max(latest ?? 0, item.order.updatedAt ?? 0) || latest,
-        null,
-      ),
-    });
-    const lines = [
-      formatMonitorLine(
-        io.now(),
-        "INFO",
-        `trader=${trader.nickname} poll=success duration=${response.durationMs}ms records=${parsed.orders.length}`,
-      ),
-      ...applied.events.map((event) => formatEventLine(io.now(), trader.nickname, event)),
-    ];
-    if (!clockSkewLogged && response.dateHeader) {
-      const reference = Date.parse(response.dateHeader);
-      if (!Number.isNaN(reference)) {
-        lines.unshift(
-          formatMonitorLine(
-            io.now(),
-            "INFO",
-            `clockSkewMs=${clockSkewMs(response.responseReceivedAt, reference)} reference=response-date`,
-          ),
-        );
-        clockSkewLogged = true;
+    const poll = async (trader: ScheduledTrader, pageNumber: number): Promise<PollOutcome> => {
+      const started = io.now().getTime();
+      const response = await requestOrderHistory({
+        baseUrl: env.BINANCE_BASE_URL,
+        portfolioId: trader.portfolioId,
+        pageNumber,
+        pageSize: 20,
+        timeoutMs: env.COLLECTOR_REQUEST_TIMEOUT_MS,
+        now: () => io.now().getTime(),
+      });
+      const received = io.now().getTime();
+      const traderId = ids.get(trader.portfolioId) ?? trader.id;
+      if (!response.ok) {
+        return {
+          ok: false,
+          retryAfterMs: response.retryAfterMs,
+          durationMs: response.durationMs ?? received - started,
+          processingMs: 0,
+          records: 0,
+          newEvents: 0,
+          statusCode: response.statusCode,
+          latestExchangeTime: null,
+          lines: [
+            formatMonitorLine(
+              io.now(),
+              "WARN",
+              `trader=${trader.nickname} code=${response.code} retryIn=${response.retryAfterMs ?? 0}ms`,
+            ),
+          ],
+        };
       }
-    }
-    const lag = observedLagMs(
-      detectedAt,
-      applied.events[0]?.eventTimeExchange ?? null,
-    );
-    lines.push(formatMetricLine(io.now(), trader.nickname, detectedAt - received, lag));
-    return {
-      ok: parsed.upstream?.success !== false,
-      retryAfterMs: null,
-      durationMs: response.durationMs,
-      processingMs: detectedAt - received,
-      records: parsed.orders.length,
-      newEvents: applied.events.length,
-      statusCode: response.statusCode,
-      latestExchangeTime: applied.events[0]?.eventTimeExchange ?? null,
-      lines,
+      const parsed = parseOrderHistory(response.bodyText, traderId);
+      const detectedAt = io.now().getTime();
+      const latestExchangeTime = parsed.orders.reduce<number | null>((latest, item) => {
+        const candidate = item.order.updatedAt;
+        if (candidate === null) return latest;
+        return latest === null ? candidate : Math.max(latest, candidate);
+      }, null);
+      const applied = store.applyCycle({
+        traderId,
+        requestedAt: response.requestStartedAt,
+        receivedAt: response.responseReceivedAt,
+        detectedAt,
+        statusCode: response.statusCode,
+        durationMs: response.durationMs,
+        bodyText: response.bodyText,
+        orders: parsed.orders.map((item) => ({ order: item.order, confidence: item.confidence })),
+        alerts: parsed.alerts,
+        errorCode: parsed.upstream?.success === false ? parsed.upstream.code : null,
+        recordCount: parsed.orders.length,
+        latestExchangeTime,
+      });
+      const upstreamFailed = parsed.upstream?.success === false;
+      const lines = [
+        formatMonitorLine(
+          io.now(),
+          upstreamFailed ? "WARN" : "INFO",
+          upstreamFailed
+            ? `trader=${trader.nickname} poll=upstream-rejected code=${parsed.upstream?.code ?? "unknown"} duration=${response.durationMs}ms records=${parsed.orders.length}`
+            : `trader=${trader.nickname} poll=success duration=${response.durationMs}ms records=${parsed.orders.length}`,
+        ),
+        ...applied.events.map((event) => formatEventLine(io.now(), trader.nickname, event)),
+      ];
+      if (!clockSkewLogged && response.dateHeader) {
+        const reference = Date.parse(response.dateHeader);
+        if (!Number.isNaN(reference)) {
+          lines.unshift(
+            formatMonitorLine(
+              io.now(),
+              "INFO",
+              `clockSkewMs=${clockSkewMs(response.responseReceivedAt, reference)} reference=response-date`,
+            ),
+          );
+          clockSkewLogged = true;
+        }
+      }
+      const lag = observedLagMs(detectedAt, applied.events[0]?.eventTimeExchange ?? null);
+      lines.push(formatMetricLine(io.now(), trader.nickname, detectedAt - received, lag));
+      return {
+        ok: parsed.upstream?.success !== false,
+        retryAfterMs: null,
+        durationMs: response.durationMs,
+        processingMs: detectedAt - received,
+        records: parsed.orders.length,
+        newEvents: applied.events.length,
+        statusCode: response.statusCode,
+        latestExchangeTime,
+        lines,
+      };
     };
-  };
+    return {
+      poll,
+      close: () => {
+        store.releaseLock(owner);
+        database.close();
+      },
+    };
+  } catch (error) {
+    store.releaseLock(owner);
+    database.close();
+    throw error;
+  }
 }
 
 function stamp(now: Date, level: string, message: string): string {

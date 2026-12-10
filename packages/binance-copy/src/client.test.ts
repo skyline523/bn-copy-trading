@@ -86,10 +86,26 @@ describe("requestOrderHistory", () => {
     if (!empty.ok) expect(empty.code).toBe("EMPTY_RESPONSE");
   });
 
+  it("turns an HTTP-date Retry-After into milliseconds", async () => {
+    const receivedAt = Date.parse("Thu, 10 Dec 2026 06:00:00 GMT");
+    const limited = await requestOrderHistory({
+      baseUrl: await listen((_request, response) => {
+        response.writeHead(429, { "retry-after": "Thu, 10 Dec 2026 06:00:05 GMT" });
+        response.end("{}");
+      }),
+      portfolioId: "public-1",
+      timeoutMs: 1000,
+      now: () => receivedAt,
+    });
+    expect(limited.ok).toBe(false);
+    if (!limited.ok) expect(limited.retryAfterMs).toBe(5000);
+  });
+
   it("keeps an invalid portfolio response without calling Binance", async () => {
     let sawCookie = false;
     const baseUrl = await listen((request, response) => {
-      sawCookie = request.headers.cookie !== undefined || request.headers.authorization !== undefined;
+      sawCookie =
+        request.headers.cookie !== undefined || request.headers.authorization !== undefined;
       response.writeHead(400, { "content-type": "application/json" });
       response.end(invalidBody);
     });
@@ -119,7 +135,10 @@ describe("requestOrderHistory", () => {
 });
 
 function listen(
-  handle: (request: import("node:http").IncomingMessage, response: import("node:http").ServerResponse) => void,
+  handle: (
+    request: import("node:http").IncomingMessage,
+    response: import("node:http").ServerResponse,
+  ) => void,
 ): Promise<string> {
   const server = createServer(handle);
   servers.push(server);

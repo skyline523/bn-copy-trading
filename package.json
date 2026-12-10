@@ -18,7 +18,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
-    "collector:check": "pnpm --filter @copypulse/collector check"
+    "collector:check": "pnpm --filter @copypulse/collector check",
+    "dev:stack": "sh scripts/dev-stack.sh"
   },
   "devDependencies": {
     "@types/node": "^22.19.1",

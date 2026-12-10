@@ -79,6 +79,52 @@ describe("runScheduler", () => {
     expect(calls.get("t0") ?? 0).toBeLessThan(calls.get("t1") ?? 0);
   });
 
+  it("polls a faster trader more often than a slower one", async () => {
+    let now = 0;
+    const calls = new Map<string, number>();
+    await runScheduler({
+      traders: [
+        { id: "fast", portfolioId: "fast", nickname: "Fast", enabled: true, pollIntervalMs: 1000 },
+        { id: "slow", portfolioId: "slow", nickname: "Slow", enabled: true, pollIntervalMs: 5000 },
+      ],
+      maxConcurrency: 2,
+      once: false,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      random: () => 0,
+      shouldStop: () => now >= 10_000,
+      pollTrader: async (trader) => {
+        calls.set(trader.id, (calls.get(trader.id) ?? 0) + 1);
+        return empty({ newEvents: 1 });
+      },
+    });
+    expect(calls.get("fast") ?? 0).toBeGreaterThan(calls.get("slow") ?? 0);
+    expect(calls.get("slow") ?? 0).toBeGreaterThan(0);
+  });
+
+  it("rereads page 1 and only opens page 2 on every tenth poll", async () => {
+    const pages: number[] = [];
+    let now = 0;
+    await runScheduler({
+      traders: traders(1),
+      maxConcurrency: 1,
+      once: false,
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      random: () => 0,
+      shouldStop: () => pages.length >= 10,
+      pollTrader: async (_trader, pageNumber) => {
+        pages.push(pageNumber);
+        return empty({ newEvents: 1 });
+      },
+    });
+    expect(pages).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+  });
+
   it("stops without starting another poll", async () => {
     let stop = false;
     let polls = 0;

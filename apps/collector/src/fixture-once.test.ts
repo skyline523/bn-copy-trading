@@ -60,7 +60,11 @@ describe("fixture once output", () => {
       bodyText: fixture,
       orders: [
         {
-          order: { ...order, executedQuantity: "0.50000000", updatedAt: (order.updatedAt ?? 0) + 5 },
+          order: {
+            ...order,
+            executedQuantity: "0.50000000",
+            updatedAt: (order.updatedAt ?? 0) + 5,
+          },
           confidence: "fallback",
         },
       ],
@@ -72,6 +76,6 @@ describe("fixture once output", () => {
     const updateLine = formatEventLine(now, "Trader A", updated.events[0]!);
     expect(updateLine).toContain("[ORDER_UPDATED]");
     expect(updateLine).not.toContain("price=");
-    expect(updated.events[0]?.detectedAt - 5).toBeLessThan(100);
+    expect((updated.events[0]?.detectedAt ?? 0) - 5).toBeLessThan(100);
   });
 });

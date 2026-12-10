@@ -18,6 +18,16 @@ export function subtractDecimal(left: string, right: string): string {
   return combine(left, right, -1n);
 }
 
+export function isMultipleOf(value: string, step: string): boolean {
+  const amount = normalize(value);
+  const unit = normalize(step);
+  const scale = Math.max(amount.scale, unit.scale);
+  const amountDigits = amount.digits * 10n ** BigInt(scale - amount.scale);
+  const unitDigits = unit.digits * 10n ** BigInt(scale - unit.scale);
+  if (unitDigits === 0n) return false;
+  return amountDigits % unitDigits === 0n;
+}
+
 function combine(left: string, right: string, rightSign: bigint): string {
   const a = normalize(left);
   const b = normalize(right);

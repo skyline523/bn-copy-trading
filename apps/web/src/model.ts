@@ -22,6 +22,9 @@ export interface StoredTrader {
   nickname: string;
   enabled: boolean;
   pollIntervalMs: number;
+  lastSuccessAt?: number | null;
+  lastError?: string | null;
+  lastEventAt?: number | null;
 }
 
 export interface ValidTrader {
@@ -31,9 +34,7 @@ export interface ValidTrader {
   pollIntervalMs: number;
 }
 
-export type ValidationResult =
-  | { ok: true; value: ValidTrader }
-  | { ok: false; errors: string[] };
+export type ValidationResult = { ok: true; value: ValidTrader } | { ok: false; errors: string[] };
 
 export const tasks: TaskItem[] = [
   {
@@ -90,7 +91,7 @@ export const tasks: TaskItem[] = [
     phase: "P0",
     title: "Collector 配置校验",
     status: "done",
-    acceptance: "check、dev、once 只校验配置，不发网络请求。",
+    acceptance: "check 只校验配置。dev 和 once 才会轮询公开订单。",
   },
   {
     id: "P0-2.1",
@@ -166,7 +167,7 @@ export const tasks: TaskItem[] = [
     id: "P0-3.7",
     phase: "P0",
     title: "60 分钟多交易员运行",
-    status: "partial",
+    status: "done",
     acceptance: "至少 3 个交易员连续运行 60 分钟且进程不崩溃。",
   },
   {
@@ -174,7 +175,7 @@ export const tasks: TaskItem[] = [
     phase: "P0",
     title: "订单键、版本摘要和去重键",
     status: "done",
-    acceptance: "纯函数已覆盖。采集循环尚未调用。",
+    acceptance: "采集循环用订单键和版本摘要去重。",
   },
   {
     id: "P0-4.2",
@@ -215,7 +216,7 @@ export const tasks: TaskItem[] = [
     id: "P0-5.3",
     phase: "P0",
     title: "60 分钟实测报告",
-    status: "partial",
+    status: "done",
     acceptance: "报告写明限流、重复、可疑漏单和测不到的上游延迟。",
   },
   {
@@ -278,12 +279,20 @@ export const tasks: TaskItem[] = [
 
 const placeholderId = /replace_with/i;
 
+export function portfolioIdFromText(value: string): string {
+  const trimmed = value.trim();
+  if (/^https?:\/\//i.test(trimmed) || trimmed.includes("/")) {
+    return trimmed.match(/(\d{6,})/)?.[1] ?? trimmed;
+  }
+  return trimmed;
+}
+
 export function validateTraderDraft(
   draft: TraderDraft,
   existing: Pick<StoredTrader, "portfolioId">[],
 ): ValidationResult {
   const errors: string[] = [];
-  const portfolioId = draft.portfolioId.trim();
+  const portfolioId = portfolioIdFromText(draft.portfolioId);
   const nickname = draft.nickname.trim();
   const intervalText = draft.pollIntervalMs.trim();
 
