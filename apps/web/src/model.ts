@@ -126,7 +126,7 @@ export const tasks: TaskItem[] = [
     phase: "P0",
     title: "读取多个交易员",
     status: "done",
-    acceptance: "配置文件可读取。单交易员间隔要等调度器生效。",
+    acceptance: "关闭的交易员不发请求。每个交易员使用自己的间隔，否则用环境变量。",
   },
   {
     id: "P0-3.2",
