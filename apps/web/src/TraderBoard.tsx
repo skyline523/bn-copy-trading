@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import {
   createTrader,
   validateTraderDraft,
@@ -23,15 +23,48 @@ export function TraderBoard({
   const [draft, setDraft] = useState<TraderDraft>(emptyDraft);
   const [errors, setErrors] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [source, setSource] = useState<"browser" | "api">("browser");
+  const [rows, setRows] = useState<StoredTrader[]>(traders);
+  const visible = source === "api" ? rows : traders;
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    void refreshApi();
+  }, []);
+
+  async function refreshApi(): Promise<boolean> {
+    try {
+      const response = await fetch("/api/traders");
+      if (!response.ok) return false;
+      const body = (await response.json()) as StoredTrader[];
+      setRows(body);
+      setSource("api");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const result = validateTraderDraft(draft, traders);
+    const result = validateTraderDraft(draft, visible);
     if (!result.ok) {
       setErrors(result.errors);
       return;
     }
-    onChange([createTrader(result.value, crypto.randomUUID()), ...traders]);
+    if (source === "api") {
+      const response = await fetch("/api/traders", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(result.value),
+      });
+      if (!response.ok) {
+        setErrors(["保存到 API 失败。"]);
+        return;
+      }
+      await refreshApi();
+    } else {
+      onChange([createTrader(result.value, crypto.randomUUID()), ...traders]);
+    }
     setDraft(emptyDraft);
     setErrors([]);
   }
@@ -41,7 +74,9 @@ export function TraderBoard({
       <section className="panel">
         <h2>添加公开交易员</h2>
         <p className="lede">
-          清单保存在这台浏览器里。采集器开始轮询之前，保存交易员不会向 Binance 发请求。
+          {source === "api"
+            ? "清单保存在本地数据库里，采集器读取的是这份数据。"
+            : "本地 API 未连接。清单只保存在这台浏览器里，采集器不会读取。"}
         </p>
         <form className="form" onSubmit={submit}>
           <label>
@@ -91,14 +126,14 @@ export function TraderBoard({
           </ul>
         ) : null}
       </section>
-      {traders.length === 0 ? (
+      {visible.length === 0 ? (
         <section className="panel empty">
           <h2>还没有交易员</h2>
           <p className="muted">添加一个公开主页上的 Portfolio ID。示例文件里的占位 ID 不能保存。</p>
         </section>
       ) : (
         <div className="trader-list">
-          {traders.map((trader) => (
+          {visible.map((trader) => (
             <article className="trader" key={trader.id}>
               <div>
                 <h3>{trader.nickname}</h3>
@@ -112,13 +147,7 @@ export function TraderBoard({
                 <button
                   type="button"
                   aria-pressed={trader.enabled}
-                  onClick={() =>
-                    onChange(
-                      traders.map((item) =>
-                        item.id === trader.id ? { ...item, enabled: !item.enabled } : item,
-                      ),
-                    )
-                  }
+                  onClick={() => void toggleTrader(trader)}
                 >
                   {trader.enabled ? "暂停" : "启用"}
                 </button>
@@ -127,10 +156,7 @@ export function TraderBoard({
                     <button
                       className="danger"
                       type="button"
-                      onClick={() => {
-                        onChange(traders.filter((item) => item.id !== trader.id));
-                        setPendingDelete(null);
-                      }}
+                      onClick={() => void removeTrader(trader.id)}
                     >
                       确认删除
                     </button>
@@ -150,4 +176,29 @@ export function TraderBoard({
       )}
     </div>
   );
+
+  async function toggleTrader(trader: StoredTrader) {
+    if (source === "api") {
+      await fetch(`/api/traders/${trader.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ enabled: !trader.enabled }),
+      });
+      await refreshApi();
+      return;
+    }
+    onChange(
+      traders.map((item) => (item.id === trader.id ? { ...item, enabled: !item.enabled } : item)),
+    );
+  }
+
+  async function removeTrader(id: string) {
+    if (source === "api") {
+      await fetch(`/api/traders/${id}`, { method: "DELETE" });
+      await refreshApi();
+    } else {
+      onChange(traders.filter((item) => item.id !== id));
+    }
+    setPendingDelete(null);
+  }
 }

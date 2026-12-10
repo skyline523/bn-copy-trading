@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { TaskStatus } from "./model";
 
 const questions = [
@@ -17,13 +18,57 @@ export function Overview({
   traderCount: number;
   enabledCount: number;
 }) {
+  const [live, setLive] = useState<{
+    running: boolean;
+    latestSuccessAt: number | null;
+    traders: number;
+    successRate: number | null;
+    p50: number | null;
+    p95: number | null;
+    recentEvents: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const [statusResponse, metricsResponse] = await Promise.all([
+          fetch("/api/collector/status"),
+          fetch("/api/collector/metrics"),
+        ]);
+        if (!statusResponse.ok || !metricsResponse.ok) return;
+        const status = (await statusResponse.json()) as {
+          running: boolean;
+          latestSuccessAt: number | null;
+          traders: number;
+        };
+        const metrics = (await metricsResponse.json()) as {
+          successRate: number | null;
+          p50: number | null;
+          p95: number | null;
+          recentEvents: number;
+        };
+        if (!cancelled) setLive({ ...status, ...metrics });
+      } catch {
+        if (!cancelled) setLive(null);
+      }
+    }
+    void load();
+    const timer = setInterval(() => void load(), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
+
   return (
     <div className="stack">
       <section className="panel">
         <h2>现在可以做什么</h2>
         <p className="lede">
-          在这个页面查看工程任务，并把公开 Portfolio ID 记在当前浏览器里。采集循环还没有向
-          Binance 发送请求，所以这里没有实盘延迟、订单或持仓。
+          {live
+            ? `采集器${live.running ? "运行中" : "已停止"}。最近成功 ${live.latestSuccessAt ?? "还没有"}。近一分钟成功率 ${live.successRate === null ? "还没有" : `${Math.round(live.successRate * 100)}%`}，P50 ${live.p50 ?? "空"} ms，P95 ${live.p95 ?? "空"} ms，最近事件 ${live.recentEvents}。`
+            : "本地 API 未连接时，这里只显示任务数量。连上 API 后会显示采集状态、成功率和请求耗时。"}
         </p>
       </section>
       <section className="stats" aria-label="当前数量">

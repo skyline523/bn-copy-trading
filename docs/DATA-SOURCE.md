@@ -44,7 +44,7 @@
 | `createdAt` | `orderTime` |
 | `updatedAt` | `orderUpdateTime` |
 | `price`、`quantity`、`status` | 响应里没有这些键，保持 `null` |
-| `orderId` | 没有上游订单 ID。用上述已出现字段的摘要作为 fallback，并标记 `confidence: fallback` |
+| `orderId` | 没有上游订单 ID。fallback 用 `symbol + side + positionSide + type + orderTime` 的摘要，并标记 `confidence: fallback`。成交数量和 `orderUpdateTime` 变化时仍视为同一订单的更新 |
 
 `baseAsset` 和 `quoteAsset` 留在 `raw` 里，没有单独的标准字段。
 

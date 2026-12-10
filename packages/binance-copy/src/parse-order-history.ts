@@ -172,11 +172,7 @@ function fallbackOrderId(record: Record<string, unknown>): string {
       record.side,
       record.positionSide,
       record.type,
-      record.executedQty,
-      record.avgPrice,
-      record.totalPnl,
       record.orderTime,
-      record.orderUpdateTime,
     ]),
   );
 }

@@ -1,4 +1,5 @@
 import { request as httpRequest } from "node:http";
+import { io as connectSocket } from "socket.io-client";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -84,6 +85,19 @@ describe("api", () => {
     expect((await jsonRequest(port, "POST", "/api/collector/start")).status).toBe(409);
     await jsonRequest(port, "POST", "/api/collector/stop");
 
+    const socket = connectSocket(`http://127.0.0.1:${port}`, { path: "/socket.io" });
+    const pushed = new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("socket timeout")), 3000);
+      socket.on("monitor_event", (event: { eventType?: string }) => {
+        clearTimeout(timer);
+        resolve(event.eventType ?? "");
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.on("connect", () => resolve());
+      socket.on("connect_error", reject);
+    });
+
     const stream = httpRequest({ hostname: "127.0.0.1", port, path: "/api/events/stream", method: "GET" });
     const received = new Promise<string>((resolve, reject) => {
       stream.on("response", (response) => {
@@ -95,7 +109,9 @@ describe("api", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     api.notify({ eventType: "ORDER_DISCOVERED" });
     expect(await received).toContain("ORDER_DISCOVERED");
+    expect(await pushed).toBe("ORDER_DISCOVERED");
     stream.destroy();
+    socket.close();
     await api.close();
   });
 });

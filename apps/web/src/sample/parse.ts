@@ -98,19 +98,7 @@ function mapRecord(record: unknown, traderId: string): SampleMappedOrder | null 
     reason: "missing-order-id",
     order: {
       traderId,
-      orderId: stableHash(
-        JSON.stringify([
-          symbol,
-          side,
-          positionSide,
-          orderType,
-          executedQuantity,
-          avgPrice,
-          realizedPnl,
-          record.orderTime,
-          record.orderUpdateTime,
-        ]),
-      ),
+      orderId: stableHash(JSON.stringify([symbol, side, positionSide, orderType, record.orderTime])),
       symbol,
       side,
       positionSide,

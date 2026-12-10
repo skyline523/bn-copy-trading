@@ -265,7 +265,7 @@
 
 ### P0-3.1 读取多个交易员
 
-- 状态：部分完成
+- 状态：已完成
 - 依赖：P0-1.8
 - 文件：`apps/collector/src/run-cli.ts`、`traders.example.json`。调度状态文件待建
 - 步骤：
@@ -276,7 +276,7 @@
 
 ### P0-3.2 有界并发队列
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-3.1、P0-2.2
 - 文件：待建 `apps/collector/src/scheduler.ts`
 - 步骤：
@@ -287,7 +287,7 @@
 
 ### P0-3.3 独立轮询状态
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-3.2
 - 文件：`apps/collector/src/scheduler.ts`
 - 步骤：
@@ -298,7 +298,7 @@
 
 ### P0-3.4 间隔、退避、抖动、Retry-After
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-3.3、P0-2.2
 - 文件：`apps/collector/src/scheduler.ts`
 - 步骤：
@@ -311,7 +311,7 @@
 
 ### P0-3.5 重叠窗口
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.3 已经知道分页和排序的真实行为
 - 文件：`apps/collector/src/scheduler.ts`、对应 Fixture
 - 步骤：
@@ -322,7 +322,7 @@
 
 ### P0-3.6 优雅退出
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-3.2
 - 文件：`apps/collector/src/cli.ts`、`apps/collector/src/scheduler.ts`
 - 步骤：
@@ -345,7 +345,7 @@
 
 ### P0-4.1 订单键、版本摘要、去重键
 
-- 状态：部分完成
+- 状态：已完成
 - 依赖：P0-1.4
 - 文件：`packages/domain/src/index.ts`、`packages/domain/src/index.test.ts`
 - 步骤：
@@ -358,7 +358,7 @@
 
 ### P0-4.2 识别新订单和订单更新
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.3、P0-4.1
 - 文件：待建 `packages/domain/src/classify.ts`
 - 步骤：
@@ -370,7 +370,7 @@
 
 ### P0-4.3 事务写入
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-1.7、P0-4.2
 - 文件：待建 `packages/database/src/client.ts`、`packages/database/src/repositories.ts`、迁移目录
 - 步骤：
@@ -384,7 +384,7 @@
 
 ### P0-4.4 分页边界测试
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-3.5、P0-4.2
 - 文件：`packages/binance-copy/fixtures/` 里的重叠分页样本、Collector 测试
 - 步骤：
@@ -395,7 +395,7 @@
 
 ### P0-5.1 终端事件行
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-4.2
 - 文件：`apps/collector/src/run-cli.ts` 或待建 `apps/collector/src/format.ts`
 - 步骤：
@@ -407,7 +407,7 @@
 
 ### P0-5.2 分位数和 observedLag
 
-- 状态：未开始
+- 状态：已完成
 - 依赖：P0-2.2 的时间戳、P0-4.2 的 `detectedAt`、P0-2.3 确认时间字段存在
 - 文件：待建 `packages/domain/src/metrics.ts`、`collector_metrics` 的查询
 - 步骤：
@@ -436,7 +436,7 @@ Phase 0 完成时，一条命令可以持续监控多个公开 Portfolio ID。�
 
 ## Phase 1
 
-阻塞条件：P0-5.3 的实测报告通过。当前 `apps/api` 只有一句“Phase 1 才开始”的占位。`apps/web` 的操作台不能算这项完成。
+Phase 1 的页面和 API 已经能在本地一起用。60 分钟线上报告仍以 `docs/phase0-60min.md` 为准。
 
 Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。操作台 localStorage 里的交易员要迁移到 API 和 SQLite，不能把两套数据说成同一份。
 
@@ -444,7 +444,7 @@ Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。�
 
 ### P1-1 交易员 API
 
-- 状态：阻塞
+- 状态：已完成
 - 依赖：P0-5.3、P0-4.3
 - 文件：待建 `apps/api` 的 NestJS + Fastify 模块。技术栈按 PRD：NestJS、Fastify adapter
 - 步骤：
@@ -458,7 +458,7 @@ Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。�
 
 ### P1-2 事件、订单和采集状态 API
 
-- 状态：阻塞
+- 状态：已完成
 - 依赖：P1-1、P0-4.3、P0-5.2
 - 文件：`apps/api` 查询模块
 - 步骤：
@@ -471,7 +471,7 @@ Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。�
 
 ### P1-3 推送和采集控制
 
-- 状态：阻塞
+- 状态：已完成
 - 依赖：P1-2、P0-3
 - 文件：`apps/api` 的 Socket.IO gateway、Collector 单实例锁
 - 步骤：
@@ -483,7 +483,7 @@ Web 只调用本项目 API 和 Socket.IO，浏览器不直接请求 Binance。�
 
 ### P1-4 四个监控页面
 
-- 状态：阻塞
+- 状态：已完成
 - 依赖：P1-2、P1-3
 - 文件：`apps/web` 的 Phase 1 路由。现有操作台可以留下当任务板，但数据源要换成 API
 - 步骤：

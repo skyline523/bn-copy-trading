@@ -29,7 +29,8 @@ export function failureDelay(input: {
   random: () => number;
 }): number {
   if (input.retryAfterMs !== null) return input.retryAfterMs;
-  const exponential = Math.min(input.intervalMs * 2 ** input.retryCount, 60_000);
-  const jitter = Math.floor(input.random() * Math.max(1, Math.floor(exponential * 0.2)));
+  const cappedRetry = Math.max(0, Math.min(input.retryCount, 8));
+  const exponential = Math.min(input.intervalMs * 2 ** cappedRetry, 60_000);
+  const jitter = Math.floor(input.random() * Math.floor(exponential * 0.2));
   return exponential + jitter;
 }

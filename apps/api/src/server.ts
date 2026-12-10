@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { Server } from "socket.io";
 import { requestOrderHistory } from "@copypulse/binance-copy";
 import type { createStore } from "@copypulse/database";
 import { inferPositions } from "@copypulse/domain/position";
@@ -243,10 +244,26 @@ export function createApi(options: ApiOptions) {
   const server = createServer((request, response) => {
     void handle(request, response);
   });
+  const sockets = new Server(server, { path: "/socket.io", cors: { origin: true } });
+  const seenEvents = new Set<string>();
+  for (const event of options.store.listEvents({ limit: 200, offset: 0 })) {
+    seenEvents.add(eventKey(event));
+  }
+  const watch = setInterval(() => {
+    const fresh = options.store.listEvents({ limit: 50, offset: 0 });
+    for (const event of [...fresh].reverse()) {
+      const key = eventKey(event);
+      if (seenEvents.has(key)) continue;
+      seenEvents.add(key);
+      sockets.emit("monitor_event", event);
+      for (const listener of listeners) listener(event);
+    }
+  }, 400);
 
   return {
     server,
     notify(payload: unknown) {
+      sockets.emit("monitor_event", payload);
       for (const listener of listeners) listener(payload);
     },
     listen(port: number) {
@@ -254,11 +271,22 @@ export function createApi(options: ApiOptions) {
     },
     close() {
       running = false;
+      clearInterval(watch);
+      sockets.close();
       return new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
       });
     },
   };
+}
+
+function eventKey(event: {
+  eventType: string;
+  detectedAt: number;
+  orderId: string | null;
+  payload: Record<string, unknown>;
+}): string {
+  return String(event.payload.dedupeKey ?? `${event.eventType}:${event.orderId ?? ""}:${event.detectedAt}`);
 }
 
 function toScheduled(trader: { id: string; portfolioId: string; nickname: string; enabled: boolean; pollIntervalMs: number }): ScheduledTrader {

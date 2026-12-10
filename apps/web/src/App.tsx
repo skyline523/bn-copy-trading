@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { filterTasks, nextTask, taskCounts, tasks, type TaskPhase } from "./model";
 import { MonitorPanels } from "./MonitorPanels";
 import { Overview } from "./Overview";
@@ -24,6 +24,27 @@ export function App() {
   const [traders, setTraders] = useState(() => readTraders(browserStore()));
   const counts = useMemo(() => taskCounts(tasks), []);
   const upcoming = nextTask(tasks);
+  const [collectorLabel, setCollectorLabel] = useState("采集未连接");
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const response = await fetch("/api/collector/status");
+        if (!response.ok) throw new Error("offline");
+        const body = (await response.json()) as { running: boolean };
+        if (!cancelled) setCollectorLabel(body.running ? "采集运行中" : "采集已停止");
+      } catch {
+        if (!cancelled) setCollectorLabel("采集未连接");
+      }
+    }
+    void load();
+    const timer = setInterval(() => void load(), 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, []);
 
   function updateTraders(next: typeof traders) {
     setTraders(next);
@@ -38,8 +59,8 @@ export function App() {
           <p>Binance 公域带单监控 · 云端操作台</p>
         </div>
         <div className="pills">
-          <span className="pill quiet">Phase 0</span>
-          <span className="pill">采集未启动</span>
+          <span className="pill quiet">Phase 1</span>
+          <span className="pill">{collectorLabel}</span>
         </div>
       </header>
       <nav className="nav" aria-label="页面">

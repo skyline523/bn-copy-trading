@@ -108,4 +108,68 @@ describe("store", () => {
     expect(copies.every((copy) => copy.status === "SIMULATED")).toBe(true);
     expect(JSON.stringify(store.getCopySettings())).not.toContain("secret");
   });
+
+  it("keeps a boundary update visible on the next page-1 pull and records it once", () => {
+    const store = tempStore();
+    const trader = store.upsertTrader({
+      portfolioId: "boundary",
+      nickname: "边界",
+      enabled: true,
+      pollIntervalMs: 1000,
+      now: 1,
+    });
+    const parsed = parseOrderHistory(fixture, trader.id);
+    const boundary = parsed.orders[0];
+    if (!boundary) throw new Error("fixture has no order");
+    const first = store.applyCycle({
+      traderId: trader.id,
+      requestedAt: 1,
+      receivedAt: 2,
+      detectedAt: 3,
+      statusCode: 200,
+      durationMs: 1,
+      bodyText: fixture,
+      orders: [boundary].map((item) => ({ order: item.order, confidence: item.confidence })),
+      alerts: [],
+      errorCode: null,
+      recordCount: 1,
+      latestExchangeTime: boundary.order.updatedAt,
+    });
+    expect(first.events.map((event) => event.eventType)).toEqual(["ORDER_DISCOVERED"]);
+    const updated = {
+      ...boundary.order,
+      executedQuantity: "0.50000000",
+      updatedAt: (boundary.order.updatedAt ?? 0) + 1000,
+    };
+    const second = store.applyCycle({
+      traderId: trader.id,
+      requestedAt: 4,
+      receivedAt: 5,
+      detectedAt: 6,
+      statusCode: 200,
+      durationMs: 1,
+      bodyText: fixture,
+      orders: [{ order: updated, confidence: "fallback" }],
+      alerts: [],
+      errorCode: null,
+      recordCount: 1,
+      latestExchangeTime: updated.updatedAt,
+    });
+    expect(second.events.map((event) => event.eventType)).toEqual(["ORDER_UPDATED"]);
+    const third = store.applyCycle({
+      traderId: trader.id,
+      requestedAt: 7,
+      receivedAt: 8,
+      detectedAt: 9,
+      statusCode: 200,
+      durationMs: 1,
+      bodyText: fixture,
+      orders: [{ order: updated, confidence: "fallback" }],
+      alerts: [],
+      errorCode: null,
+      recordCount: 1,
+      latestExchangeTime: updated.updatedAt,
+    });
+    expect(third.events).toEqual([]);
+  });
 });

@@ -19,6 +19,7 @@ export interface OrderHistorySuccess {
   bodyText: string;
   body: unknown;
   retryAfterMs: null;
+  dateHeader: string | null;
 }
 
 export interface OrderHistoryFailure {
@@ -157,6 +158,7 @@ export async function executeOrderHistory(
         bodyText,
         body,
         retryAfterMs: null,
+        dateHeader: response.headers.get("date"),
       };
     } catch {
       return failure({

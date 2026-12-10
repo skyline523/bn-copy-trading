@@ -31,6 +31,8 @@ describe("parseOrderHistory", () => {
     expect(first?.order.realizedPnl).toBe("0.00000000");
     expect(first?.order.updatedAt).toBe(1796812804369);
     expect(first?.order.orderId).toBe(parseOrderHistory(fixture, traderId).orders[0]?.order.orderId);
+    const changed = fixture.replace('"executedQty":0.20500000', '"executedQty":0.50000000');
+    expect(parseOrderHistory(changed, traderId).orders[0]?.order.orderId).toBe(first?.order.orderId);
   });
 
   it("keeps the other records when one observed field is renamed", () => {

@@ -6,7 +6,7 @@ import { ADAPTER_PHASE, parseOrderHistory, requestOrderHistory } from "@copypuls
 import { loadProjectEnv, parseEnv, type AppEnv } from "@copypulse/config";
 import { tradersFileSchema, type TradersFile } from "@copypulse/contracts";
 import { createStore, migrate, openDatabase } from "@copypulse/database";
-import { observedLagMs } from "@copypulse/domain/metrics";
+import { clockSkewMs, observedLagMs } from "@copypulse/domain/metrics";
 import { ZodError } from "zod";
 import { formatEventLine, formatMetricLine, formatMonitorLine } from "./format";
 import { runScheduler, type PollOutcome, type ScheduledTrader } from "./scheduler";
@@ -190,6 +190,7 @@ export async function runCli(argv: string[], partial: Partial<CliIo> = {}): Prom
     const result = await runScheduler({
       traders: scheduled,
       maxConcurrency: env.COLLECTOR_MAX_CONCURRENCY,
+      maxRetry: env.COLLECTOR_MAX_RETRY,
       once: command === "once",
       now: () => io.now().getTime(),
       sleep: (ms) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms)),
@@ -235,6 +236,7 @@ async function livePoller(
     throw new Error("Another collector already holds the lock.");
   }
   const ids = new Map<string, string>();
+  let clockSkewLogged = false;
   for (const trader of configured) {
     const row = store.upsertTrader({
       portfolioId: trader.portfolioId,
@@ -303,6 +305,19 @@ async function livePoller(
       ),
       ...applied.events.map((event) => formatEventLine(io.now(), trader.nickname, event)),
     ];
+    if (!clockSkewLogged && response.dateHeader) {
+      const reference = Date.parse(response.dateHeader);
+      if (!Number.isNaN(reference)) {
+        lines.unshift(
+          formatMonitorLine(
+            io.now(),
+            "INFO",
+            `clockSkewMs=${clockSkewMs(response.responseReceivedAt, reference)} reference=response-date`,
+          ),
+        );
+        clockSkewLogged = true;
+      }
+    }
     const lag = observedLagMs(
       detectedAt,
       applied.events[0]?.eventTimeExchange ?? null,

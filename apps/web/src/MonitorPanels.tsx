@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { io } from "socket.io-client";
 import { evaluateRisk } from "./sample/risk";
 import { inferPositions } from "./sample/position";
 import { parseOrderHistory } from "./sample/parse";
@@ -21,6 +22,10 @@ export function MonitorPanels({ page }: { page: Page }) {
   const [positions, setPositions] = useState<Array<Record<string, unknown>>>([]);
   const [copies, setCopies] = useState<Array<Record<string, unknown>>>([]);
   const [sampleNote, setSampleNote] = useState("");
+  const [symbolFilter, setSymbolFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [selected, setSelected] = useState<LiveEvent | null>(null);
+  const [orderPage, setOrderPage] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,10 +49,26 @@ export function MonitorPanels({ page }: { page: Page }) {
       }
     }
     void load();
+    const socket = io({ path: "/socket.io", autoConnect: true });
+    socket.on("monitor_event", (event: LiveEvent) => {
+      if (!cancelled) setEvents((current) => [event, ...current].slice(0, 100));
+    });
     return () => {
       cancelled = true;
+      socket.close();
     };
   }, [page]);
+
+  const filteredEvents = useMemo(
+    () =>
+      events.filter((event) => {
+        const symbol = String(event.payload.symbol ?? "");
+        const typeOk = typeFilter === "all" || event.eventType === typeFilter;
+        const symbolOk = symbolFilter.trim() === "" || symbol.includes(symbolFilter.trim().toUpperCase());
+        return typeOk && symbolOk;
+      }),
+    [events, symbolFilter, typeFilter],
+  );
 
   function runSample() {
     const parsed = parseOrderHistory(fixtureText, "sample-trader");
@@ -131,48 +152,115 @@ export function MonitorPanels({ page }: { page: Page }) {
         </button>
         {sampleNote ? <p className="muted">{sampleNote}</p> : null}
       </section>
-      {page === "events" ? <EventList events={events} /> : null}
-      {page === "orders" ? <OrderList orders={orders} /> : null}
+      {page === "events" ? (
+        <EventList
+          events={filteredEvents}
+          symbolFilter={symbolFilter}
+          typeFilter={typeFilter}
+          onSymbol={setSymbolFilter}
+          onType={setTypeFilter}
+          selected={selected}
+          onSelect={setSelected}
+        />
+      ) : null}
+      {page === "orders" ? (
+        <OrderList orders={orders} page={orderPage} onPage={setOrderPage} />
+      ) : null}
       {page === "positions" ? <PositionList positions={positions} /> : null}
       {page === "copy" ? <CopyList copies={copies} /> : null}
     </div>
   );
 }
 
-function EventList({ events }: { events: LiveEvent[] }) {
-  if (events.length === 0) return <section className="panel empty">还没有事件。</section>;
+function EventList({
+  events,
+  symbolFilter,
+  typeFilter,
+  onSymbol,
+  onType,
+  selected,
+  onSelect,
+}: {
+  events: LiveEvent[];
+  symbolFilter: string;
+  typeFilter: string;
+  onSymbol: (value: string) => void;
+  onType: (value: string) => void;
+  selected: LiveEvent | null;
+  onSelect: (event: LiveEvent | null) => void;
+}) {
   return (
     <div className="stack">
-      {events.map((event, index) => (
-        <article className="task" key={`${event.detectedAt}-${index}`}>
-          <strong>{event.eventType}</strong>
-          <div>
-            <h3>{String(event.payload.symbol ?? "未知交易对")}</h3>
-            <p className="muted">
-              上游 {event.eventTimeExchange ?? "缺失"} · 本地 {event.detectedAt} ·{" "}
-              {event.payload.side ? String(event.payload.side) : "方向缺失"}
-            </p>
-          </div>
-          <span className="badge">{String(event.payload.executedQuantity ?? "数量缺失")}</span>
-        </article>
-      ))}
+      <section className="panel">
+        <label>
+          交易对
+          <input value={symbolFilter} onChange={(event) => onSymbol(event.target.value)} />
+        </label>
+        <label>
+          事件类型
+          <input value={typeFilter} onChange={(event) => onType(event.target.value)} placeholder="all 或 ORDER_DISCOVERED" />
+        </label>
+      </section>
+      {events.length === 0 ? <section className="panel empty">还没有事件。</section> : null}
+      {events.map((event, index) => {
+        const lag =
+          event.eventTimeExchange === null ? "观测延迟缺失" : `观测延迟 ${event.detectedAt - event.eventTimeExchange} ms`;
+        return (
+          <article className="task" key={`${event.detectedAt}-${event.eventType}-${index}`}>
+            <strong>{event.eventType}</strong>
+            <div>
+              <h3>{String(event.payload.symbol ?? "未知交易对")}</h3>
+              <p className="muted">
+                上游 {event.eventTimeExchange ?? "缺失"} · 本地 {event.detectedAt} · {lag} ·{" "}
+                {event.payload.side ? String(event.payload.side) : "方向缺失"}
+              </p>
+              <button type="button" onClick={() => onSelect(selected === event ? null : event)}>
+                {selected === event ? "收起原始字段" : "查看原始字段"}
+              </button>
+              {selected === event ? <pre className="muted">{JSON.stringify(event.payload, null, 2)}</pre> : null}
+            </div>
+            <span className="badge">{String(event.payload.executedQuantity ?? "数量缺失")}</span>
+          </article>
+        );
+      })}
     </div>
   );
 }
 
-function OrderList({ orders }: { orders: Array<Record<string, unknown>> }) {
+function OrderList({
+  orders,
+  page,
+  onPage,
+}: {
+  orders: Array<Record<string, unknown>>;
+  page: number;
+  onPage: (page: number) => void;
+}) {
+  const pageSize = 10;
+  const slice = orders.slice(page * pageSize, page * pageSize + pageSize);
   if (orders.length === 0) return <section className="panel empty">还没有订单。</section>;
   return (
     <div className="stack">
-      {orders.map((order, index) => (
-        <article className="panel" key={index}>
-          <h2>{String(order.symbol)}</h2>
+      {slice.map((order, index) => (
+        <article className="panel" key={`${String(order.source_order_id)}-${index}`}>
+          <h2>
+            {String(order.symbol)} · {String(order.side ?? "方向空")} · {String(order.position_side ?? "持仓方向空")}
+          </h2>
           <p className="muted">
-            委托数量 {String(order.quantity ?? "空")} · 已成交 {String(order.executed_quantity ?? "空")} ·
-            价格 {String(order.price ?? "空")} · 状态 {String(order.status ?? "空")}
+            订单 {String(order.source_order_id ?? "空")} · 委托数量 {String(order.quantity ?? "空")} · 已成交{" "}
+            {String(order.executed_quantity ?? "空")} · 价格 {String(order.price ?? "空")} · 状态{" "}
+            {String(order.status ?? "空")} · 上游更新 {String(order.updated_at_exchange ?? "空")}
           </p>
         </article>
       ))}
+      <div className="actions">
+        <button type="button" onClick={() => onPage(Math.max(0, page - 1))} disabled={page === 0}>
+          上一页
+        </button>
+        <button type="button" onClick={() => onPage(page + 1)} disabled={(page + 1) * pageSize >= orders.length}>
+          下一页
+        </button>
+      </div>
     </div>
   );
 }

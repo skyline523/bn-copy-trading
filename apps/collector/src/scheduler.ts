@@ -28,6 +28,7 @@ export interface PollOutcome {
 export async function runScheduler(input: {
   traders: ScheduledTrader[];
   maxConcurrency: number;
+  maxRetry?: number;
   once: boolean;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
@@ -35,7 +36,16 @@ export async function runScheduler(input: {
   shouldStop: () => boolean;
   pollTrader: (trader: ScheduledTrader, pageNumber: number) => Promise<PollOutcome>;
 }): Promise<{ polls: number }> {
-  const states = new Map<string, PollState & { retryCount: number; pageTurns: number }>();
+  const maxRetry = input.maxRetry ?? 3;
+  const states = new Map<
+    string,
+    PollState & {
+      retryCount: number;
+      pageTurns: number;
+      lastSuccessAt: number | null;
+      lastSeenOrderTime: number | null;
+    }
+  >();
   for (const trader of input.traders) {
     states.set(trader.id, {
       id: trader.id,
@@ -46,6 +56,8 @@ export async function runScheduler(input: {
       unchangedStreak: 0,
       retryCount: 0,
       pageTurns: 0,
+      lastSuccessAt: null,
+      lastSeenOrderTime: null,
     });
   }
   const byId = new Map(input.traders.map((trader) => [trader.id, trader]));
@@ -67,11 +79,15 @@ export async function runScheduler(input: {
           polls += 1;
           if (outcome.ok) {
             state.retryCount = 0;
+            state.lastSuccessAt = input.now();
+            if (outcome.latestExchangeTime !== null) {
+              state.lastSeenOrderTime = outcome.latestExchangeTime;
+            }
             state.unchangedStreak = outcome.newEvents > 0 ? 0 : state.unchangedStreak + 1;
             state.nextPollAt =
               input.now() + successDelay(state.intervalMs, outcome.newEvents, state.unchangedStreak);
           } else {
-            state.retryCount += 1;
+            state.retryCount = Math.min(state.retryCount + 1, maxRetry);
             state.nextPollAt =
               input.now() +
               failureDelay({
