@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { io } from "socket.io-client";
 import { SampleChart } from "./SampleChart";
 import { evaluateRisk } from "./sample/risk";
 import { comparePositionSnapshots, inferPositions } from "./sample/position";
-import { messagesFromBody, readTraderOrders } from "./sample/binance-live";
 import { parseOrderHistory } from "./sample/parse";
 import { readTraders } from "./storage";
 import fixtureText from "./sample/order-history.json?raw";
@@ -43,7 +41,7 @@ export function MonitorPanels({ page }: { page: Page }) {
   const [until, setUntil] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [orderPage, setOrderPage] = useState(0);
-  const [freshKeys, setFreshKeys] = useState<string[]>([]);
+  const freshKeys: string[] = [];
 
   const samplePrices = useMemo(() => {
     const parsed = parseOrderHistory(fixtureText, "sample-trader");
@@ -59,9 +57,22 @@ export function MonitorPanels({ page }: { page: Page }) {
   useEffect(() => {
     if (sampleMode.current) return;
     let cancelled = false;
-    const eventParams = filterParams(traderFilter, symbolFilter, typeFilter, since, until, true);
-    const orderParams = filterParams(traderFilter, symbolFilter, "all", since, until, false);
+    function withTraders(params: URLSearchParams) {
+      const traders = readTraders(window.localStorage).filter((trader) => trader.enabled);
+      for (const trader of traders) {
+        params.append("portfolioId", trader.portfolioId);
+        params.append("nickname", trader.nickname);
+      }
+      return traders;
+    }
     async function load() {
+      const eventParams = filterParams(traderFilter, symbolFilter, typeFilter, since, until, true);
+      const orderParams = filterParams(traderFilter, symbolFilter, "all", since, until, false);
+      const traders = withTraders(eventParams);
+      withTraders(orderParams);
+      const shared = new URLSearchParams();
+      withTraders(shared);
+      const sharedQuery = shared.toString();
       try {
         const eventQuery = eventParams.toString();
         const orderQuery = orderParams.toString();
@@ -69,115 +80,59 @@ export function MonitorPanels({ page }: { page: Page }) {
           await Promise.all([
             fetch(`/api/events${eventQuery ? `?${eventQuery}` : ""}`),
             fetch(`/api/orders${orderQuery ? `?${orderQuery}` : ""}`),
-            fetch("/api/positions"),
+            fetch(`/api/positions${sharedQuery ? `?${sharedQuery}` : ""}`),
             fetch("/api/copy/orders"),
             fetch("/api/positions/diffs"),
           ]);
-        if (!eventResponse.ok) throw new Error("api");
+        if (
+          !eventResponse.ok ||
+          !orderResponse.ok ||
+          !positionResponse.ok ||
+          !copyResponse.ok ||
+          !diffResponse.ok
+        ) {
+          throw new Error("api");
+        }
+        const nextEvents = (await eventResponse.json()) as LiveEvent[];
+        const nextOrders = (await orderResponse.json()) as Array<Record<string, unknown>>;
+        const nextPositions = (await positionResponse.json()) as Array<Record<string, unknown>>;
+        const nextCopies = (await copyResponse.json()) as Array<Record<string, unknown>>;
+        const nextDiffs = (await diffResponse.json()) as DiffRow[];
+        if (
+          !Array.isArray(nextEvents) ||
+          !Array.isArray(nextOrders) ||
+          !Array.isArray(nextPositions) ||
+          !Array.isArray(nextCopies) ||
+          !Array.isArray(nextDiffs)
+        ) {
+          throw new Error("api");
+        }
         if (cancelled) return;
-        setEvents((await eventResponse.json()) as LiveEvent[]);
-        setOrders((await orderResponse.json()) as Array<Record<string, unknown>>);
-        setPositions((await positionResponse.json()) as Array<Record<string, unknown>>);
-        setCopies((await copyResponse.json()) as Array<Record<string, unknown>>);
-        setDiffs((await diffResponse.json()) as DiffRow[]);
-        setLive("connected");
-        setSampleNote("");
+        setEvents(nextEvents);
+        setOrders(nextOrders);
+        setPositions(nextPositions);
+        setCopies(nextCopies);
+        setDiffs(nextDiffs);
+        setLive("binance");
+        setSampleNote(
+          traders.length === 0
+            ? "先在「交易员」页添加公开 Portfolio ID，这些接口会向币安读取带单记录。"
+            : "这些 /api 接口返回的是币安公开带单记录，不是样本。",
+        );
       } catch {
-        if (!cancelled) await loadFromBinance();
-      }
-    }
-    async function loadFromBinance() {
-      const traders = readTraders(window.localStorage).filter((trader) => trader.enabled);
-      if (traders.length === 0) {
-        setLive("offline");
-        setSampleNote("先在「交易员」页添加公开 Portfolio ID。添加后这里会向币安读取带单记录。");
-        return;
-      }
-      const nextEvents: LiveEvent[] = [];
-      const nextOrders: Array<Record<string, unknown>> = [];
-      const notes: string[] = [];
-      const detectedAt = Date.now();
-      for (const trader of traders) {
-        const result = await readTraderOrders(trader.portfolioId);
-        if (cancelled) return;
-        if (!result.ok || !result.bodyText) {
-          notes.push(`${trader.nickname}：${result.error ?? `HTTP ${result.statusCode}`}`);
-          continue;
-        }
-        const mapped = messagesFromBody(result.bodyText, trader.nickname);
-        notes.push(`${trader.nickname}：${mapped.length} 条，${result.durationMs} ms`);
-        for (const item of mapped) {
-          nextEvents.push({
-            eventType: "ORDER_DISCOVERED",
-            traderId: trader.nickname,
-            detectedAt,
-            eventTimeExchange: item.order.updatedAt,
-            orderId: item.order.orderId,
-            payload: {
-              symbol: item.order.symbol,
-              side: item.order.side,
-              positionSide: item.order.positionSide,
-              executedQuantity: item.order.executedQuantity,
-              price: item.order.price,
-              avgPrice: item.order.avgPrice,
-              status: item.order.status,
-              confidence: item.confidence,
-            },
-          });
-          nextOrders.push({
-            trader_id: trader.nickname,
-            source_order_id: item.order.orderId,
-            symbol: item.order.symbol,
-            side: item.order.side,
-            position_side: item.order.positionSide,
-            quantity: item.order.quantity,
-            executed_quantity: item.order.executedQuantity,
-            price: item.order.price,
-            avg_price: item.order.avgPrice,
-            status: item.order.status,
-            updated_at_exchange: item.order.updatedAt,
-          });
+        if (!cancelled) {
+          setLive("offline");
+          setSampleNote("读取币安公开接口失败。");
         }
       }
-      if (cancelled) return;
-      setEvents(nextEvents);
-      setOrders(nextOrders);
-      setPositions(
-        inferPositions(
-          nextOrders.map((order) => ({
-            traderId: String(order.trader_id),
-            symbol: String(order.symbol),
-            side: order.side === "BUY" || order.side === "SELL" ? order.side : null,
-            positionSide:
-              order.position_side === "LONG" ||
-              order.position_side === "SHORT" ||
-              order.position_side === "BOTH"
-                ? order.position_side
-                : null,
-            executedQuantity:
-              typeof order.executed_quantity === "string" ? order.executed_quantity : null,
-            updatedAt: typeof order.updated_at_exchange === "number" ? order.updated_at_exchange : null,
-          })),
-        ) as unknown as Array<Record<string, unknown>>,
-      );
-      setLive(nextEvents.length > 0 || notes.some((note) => note.includes("条")) ? "binance" : "offline");
-      setSampleNote(`币安公开接口。${notes.join("；")}`);
     }
     void load();
     const refresh = window.setInterval(() => {
       if (!cancelled && !sampleMode.current) void load();
     }, 5000);
-    const socket = io({ path: "/socket.io", autoConnect: true });
-    socket.on("monitor_event", (event: LiveEvent) => {
-      if (cancelled) return;
-      const key = eventKey(event);
-      setFreshKeys((current) => [key, ...current].slice(0, 20));
-      setEvents((current) => [event, ...current].slice(0, 100));
-    });
     return () => {
       cancelled = true;
       window.clearInterval(refresh);
-      socket.close();
     };
   }, [page, reloadToken, traderFilter, symbolFilter, typeFilter, since, until]);
 

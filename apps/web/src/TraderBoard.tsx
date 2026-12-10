@@ -30,8 +30,9 @@ export function TraderBoard({
     try {
       const response = await fetch("/api/traders");
       if (!response.ok) return false;
-      const body = (await response.json()) as StoredTrader[];
-      setRows(body);
+      const body = (await response.json()) as unknown;
+      if (!Array.isArray(body)) return false;
+      setRows(body as StoredTrader[]);
       setSource("api");
       return true;
     } catch {

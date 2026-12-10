@@ -32,8 +32,12 @@ export function App() {
       try {
         const response = await fetch("/api/collector/status");
         if (!response.ok) throw new Error("offline");
-        const body = (await response.json()) as { running: boolean };
-        if (!cancelled) setCollectorLabel(body.running ? "采集运行中" : "币安公开读取");
+        const body = (await response.json()) as { running: boolean; mode?: string };
+        if (!cancelled) {
+          setCollectorLabel(
+            body.mode === "binance-public" ? "币安公开读取" : body.running ? "采集运行中" : "币安公开读取",
+          );
+        }
       } catch {
         if (!cancelled) setCollectorLabel("币安公开读取");
       }

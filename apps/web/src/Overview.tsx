@@ -28,6 +28,7 @@ export function Overview({
     p50: number | null;
     p95: number | null;
     recentEvents: number;
+    mode?: string;
   } | null>(null);
 
   useEffect(() => {
@@ -41,6 +42,8 @@ export function Overview({
         if (!statusResponse.ok || !metricsResponse.ok) return;
         const status = (await statusResponse.json()) as {
           running: boolean;
+          mode?: string;
+          note?: string;
           latestSuccessAt: number | null;
           latestError: { code: string; at: number } | null;
           traders: number;
@@ -70,9 +73,11 @@ export function Overview({
       <section className="panel">
         <h2>现在可以做什么</h2>
         <p className="lede">
-          {live
-            ? `采集器${live.running ? "运行中" : "已停止"}。启用交易员 ${live.enabledTraders}。最近成功 ${live.latestSuccessAt ?? "还没有"}。最近错误 ${live.latestError?.code ?? "无"}。近一分钟成功率 ${live.successRate === null ? "还没有" : `${Math.round(live.successRate * 100)}%`}，请求耗时 P50 ${live.p50 ?? "空"} ms，P95 ${live.p95 ?? "空"} ms，最近事件 ${live.recentEvents}。`
-            : "本地 API 未连接时，这里只显示任务数量。连上 API 后会显示采集状态、成功率和请求耗时。"}
+          {live?.mode === "binance-public"
+            ? "接口已接通。事件、订单和持仓会按这台浏览器里保存的公开 Portfolio ID，向币安读取带单记录。"
+            : live
+              ? `采集器${live.running ? "运行中" : "已停止"}。启用交易员 ${live.enabledTraders}。最近成功 ${live.latestSuccessAt ?? "还没有"}。最近错误 ${live.latestError?.code ?? "无"}。近一分钟成功率 ${live.successRate === null ? "还没有" : `${Math.round(live.successRate * 100)}%`}，请求耗时 P50 ${live.p50 ?? "空"} ms，P95 ${live.p95 ?? "空"} ms，最近事件 ${live.recentEvents}。`
+              : "本地 API 未连接时，这里只显示任务数量。连上 API 后会显示采集状态、成功率和请求耗时。"}
         </p>
       </section>
       <section className="stats" aria-label="当前数量">

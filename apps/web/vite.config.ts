@@ -1,4 +1,4 @@
-import { readPublicOrderHistory } from "./server/binance-order-history.js";
+import { handleApi } from "./server/api-router.js";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -8,42 +8,32 @@ function binanceReadApi(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
         const url = request.url ?? "";
-        if (!url.startsWith("/api/binance/order-history")) {
+        if (!url.startsWith("/api")) {
           next();
           return;
         }
-        if (request.method !== "POST") {
-          response.statusCode = 405;
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ ok: false, error: "只接受 POST。" }));
-          return;
-        }
-        const raw = await readRequestBody(request);
-        let payload: unknown = {};
         try {
-          payload = raw ? JSON.parse(raw) : {};
-        } catch {
-          response.statusCode = 400;
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify({ ok: false, error: "请求体不是 JSON。" }));
-          return;
-        }
-        try {
-          const result = await readPublicOrderHistory(
-            typeof payload === "object" && payload !== null
-              ? (payload as { portfolioId?: string; pageNumber?: number; pageSize?: number })
-              : {},
-          );
-          response.statusCode = result.ok ? 200 : result.statusCode || 502;
-          response.setHeader("content-type", "application/json");
-          response.end(JSON.stringify(result));
+          const body =
+            request.method === "GET" || request.method === "HEAD"
+              ? undefined
+              : await readRequestBody(request);
+          const host = request.headers.host ?? "127.0.0.1";
+          const incoming = new Request(`http://${host}${url}`, {
+            method: request.method,
+            headers: { "content-type": String(request.headers["content-type"] ?? "application/json") },
+            body,
+          });
+          const result = await handleApi(incoming);
+          response.statusCode = result.status;
+          result.headers.forEach((value, key) => response.setHeader(key, value));
+          response.end(Buffer.from(await result.arrayBuffer()));
         } catch (error) {
           response.statusCode = 502;
           response.setHeader("content-type", "application/json");
           response.end(
             JSON.stringify({
               ok: false,
-              error: error instanceof Error ? error.message : "无法连接币安公开接口。",
+              error: error instanceof Error ? error.message : "接口处理失败。",
             }),
           );
         }
@@ -67,15 +57,6 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
-    proxy: {
-      "/api/events": { target: "http://127.0.0.1:8787", ws: true },
-      "/api/orders": { target: "http://127.0.0.1:8787", ws: true },
-      "/api/positions": { target: "http://127.0.0.1:8787", ws: true },
-      "/api/traders": { target: "http://127.0.0.1:8787", ws: true },
-      "/api/collector": { target: "http://127.0.0.1:8787", ws: true },
-      "/api/copy": { target: "http://127.0.0.1:8787", ws: true },
-      "/socket.io": { target: "http://127.0.0.1:8787", ws: true },
-    },
   },
   preview: {
     host: "127.0.0.1",
