@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@copypulse/binance-copy": ["packages/binance-copy/src/index.ts"],
+      "@copypulse/config": ["packages/config/src/index.ts"],
+      "@copypulse/contracts": ["packages/contracts/src/index.ts"],
+      "@copypulse/database": ["packages/database/src/index.ts"],
+      "@copypulse/domain": ["packages/domain/src/index.ts"],
+      "@copypulse/domain/hash": ["packages/domain/src/hash.ts"],
+      "@copypulse/domain/classify": ["packages/domain/src/classify.ts"],
+      "@copypulse/domain/decimal": ["packages/domain/src/decimal.ts"],
+      "@copypulse/domain/metrics": ["packages/domain/src/metrics.ts"],
+      "@copypulse/domain/position": ["packages/domain/src/position.ts"],
+      "@copypulse/domain/risk": ["packages/domain/src/risk.ts"],
+      "@copypulse/domain/schedule": ["packages/domain/src/schedule.ts"],
+      "@copypulse/logger": ["packages/logger/src/index.ts"]
+    }
+  },
+  "include": [
+    "apps/api/**/*.ts",
+    "apps/collector/**/*.ts",
+    "apps/web/src/**/*.ts",
+    "packages/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

@@ -1,0 +1,342 @@
+:root {
+  color: #1c1914;
+  background: #efeae1;
+  font-family: "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  --ink: #1c1914;
+  --muted: #625c52;
+  --line: #ddd4c6;
+  --card: #fffdf8;
+  --accent: #0d6b50;
+  --accent-ink: #084838;
+  --soft: #e7f3ee;
+  --warn: #8a5a00;
+  --warn-soft: #fff3d4;
+  --danger: #8d2e2e;
+  --danger-soft: #fdeceb;
+  --blocked: #5c5348;
+  --shadow: 0 12px 30px rgba(48, 38, 22, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.app {
+  width: min(1120px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 28px 0 64px;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  align-items: flex-end;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.brand h1 {
+  margin: 0;
+  font-family: Palatino, "Iowan Old Style", "Songti SC", serif;
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+}
+
+.brand p,
+.lede,
+.muted {
+  margin: 0;
+  color: var(--muted);
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.pill {
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.pill.quiet {
+  background: #f7f4ee;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.nav {
+  display: flex;
+  gap: 8px;
+  margin: 22px 0;
+}
+
+.nav button,
+.primary,
+.ghost,
+.danger {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  padding: 8px 14px;
+}
+
+.nav button[aria-current="page"] {
+  background: var(--ink);
+  color: #fffdf8;
+  border-color: var(--ink);
+}
+
+.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: white;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.card,
+.panel,
+.trader,
+.task {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+}
+
+.card,
+.panel {
+  padding: 18px;
+}
+
+.card h2,
+.panel h2,
+.task h3,
+.trader h3 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.stat strong {
+  display: block;
+  font-size: 28px;
+  letter-spacing: -0.04em;
+}
+
+.stat span,
+.meta {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.task,
+.trader {
+  padding: 16px 18px;
+}
+
+.task {
+  display: grid;
+  grid-template-columns: 92px 1fr auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.task code,
+.trader code {
+  font-family: "IBM Plex Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-size: 13px;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #f3f0ea;
+}
+
+.badge.done {
+  background: var(--soft);
+  color: var(--accent-ink);
+}
+
+.badge.partial {
+  background: #e8f1fb;
+  color: #1d4e89;
+}
+
+.badge.todo {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.badge.blocked {
+  background: #f3f0ea;
+  color: var(--blocked);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 140px auto;
+  gap: 12px;
+  align-items: end;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+input:not([type="checkbox"]) {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: var(--ink);
+}
+
+.task.fresh {
+  border-color: var(--accent);
+}
+
+.chart {
+  width: 100%;
+  height: 240px;
+}
+
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid rgba(13, 107, 80, 0.28);
+  outline-offset: 2px;
+}
+
+.check {
+  flex-direction: row;
+  align-items: center;
+  min-height: 42px;
+  color: var(--ink);
+}
+
+.errors {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--danger);
+}
+
+.trader-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.trader {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.empty {
+  padding: 28px;
+  text-align: left;
+}
+
+@media (max-width: 800px) {
+  .topbar,
+  .task,
+  .trader,
+  .form,
+  .grid,
+  .stats {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pills,
+  .actions {
+    justify-content: flex-start;
+  }
+
+  .brand h1 {
+    font-size: 34px;
+  }
+
+  .app {
+    width: min(1120px, calc(100% - 20px));
+  }
+}
